@@ -24,3 +24,4 @@ There are no more major changes expected to the source code and the API. Occasio
 - PlaneRun4: Import of a plane and a polar from xml files, construction of a conforming mesh, and calculation of a type 1 polar.
 - PlaneRun5: Import of an STL-type fuselage into an xfl-type plane.
 - PlaneRun6: Import of a fuselage from a STEP file into an xfl-type plane.
+- [BockCylinder](API_examples/BockCylinder/README.md) benchmarks triangular Galerkin assembly, solution and surface pressure against the analytical cylinder case.

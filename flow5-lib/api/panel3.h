@@ -135,6 +135,11 @@ class FL5LIB_EXPORT Panel3 : public Panel
         void doubletN4023Potential(Vector3d const &C, bool bSelf, double &phi, double coreradius, bool bUseRFF=true) const;
         void doubletN4023Velocity(Vector3d const &C, bool bSelf, Vector3d &V, double coreradius, bool bUseRFF=true) const;
         void doubletVortexVelocity(Vector3d const &C, Vector3d &V, double coreradius, Vortex::enumVortex vortexmodel, bool bUseRFF) const;
+        // Polynomial Dirichlet Galerkin kernels in the native flow5 convention.
+        static void lagrangeBasis(int degree, const double *lambda, double *values);
+        void polynomialPotentials(const Vector3d &point, bool self, int doubletDegree,
+                                  int sourceDegree, double *doublets, double *sources) const;
+        Vector3d doubletSurfaceGradient(int degree, const double *lambda, const double *mu) const;
         void doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double *phi, bool bUseRFF=true) const;
         void doubletBasisVelocity(Vector3d const &ptGlobal, Vector3d *V, bool bUseRFF=true) const;
 

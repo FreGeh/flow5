@@ -2534,3 +2534,146 @@ double Panel3::maxEdgeLength() const
 
 
 
+
+void Panel3::lagrangeBasis(int degree, const double *lambda, double *values)
+{
+    for (int i = 0; i < 3; ++i)
+        values[i] = degree == 1 ? lambda[i] : lambda[i] * (2 * lambda[i] - 1);
+    if (degree == 2)
+        for (int i = 0; i < 3; ++i)
+            values[i + 3] = 4 * lambda[i] * lambda[(i + 1) % 3];
+}
+
+Vector3d Panel3::doubletSurfaceGradient(int degree, const double *lambda, const double *mu) const
+{
+    Vector3d gradient;
+    for (int i = 0; i < 3; ++i)
+    {
+        int j = (i + 1) % 3, k = (i + 2) % 3;
+        const Vector3d gradLambda = m_Normal * (m_S[k] - m_S[j]) / (2 * m_Area);
+        double derivative = mu[i];
+        if (degree == 2)
+            derivative = (4 * lambda[i] - 1) * mu[i]
+                       + 4 * (lambda[j] * mu[3 + i] + lambda[k] * mu[3 + k]);
+        gradient += gradLambda * derivative;
+    }
+    return gradient;
+}
+
+void Panel3::polynomialPotentials(const Vector3d &point, bool self, int doubletDegree,
+                                  int sourceDegree, double *doublets, double *sources) const
+{
+    const Vector3d p = globalToLocalPosition(point);
+    double lambda[3], dx[3], dy[3];
+    for (int i = 0; i < 3; ++i)
+    {
+        const Vector3d edge = m_Sl[(i + 2) % 3] - m_Sl[(i + 1) % 3];
+        dx[i] = -edge.y / (2 * m_SignedArea);
+        dy[i] = edge.x / (2 * m_SignedArea);
+        lambda[i] = basis(p.x, p.y, i);
+    }
+
+    // The source single layer has a weak singularity and no potential jump.
+    sourceN4023Potential(point, self, sources[0], 0.0);
+    if (sourceDegree == 1)
+    {
+        // Integral of (y - p)_t / R equals the boundary integral of R * n_edge.
+        // Along an edge the primitive of R = sqrt(t^2 + d^2) is elementary.
+        Vector3d moment;
+        for (int i = 0; i < 3; ++i)
+        {
+            const Vector3d a = m_Sl[i] - p;
+            const Vector3d edge = m_Sl[(i + 1) % 3] - m_Sl[i];
+            const Vector3d tangent = edge.normalized();
+            const double t = a.dot(tangent);
+            const Vector3d perpendicular = a - tangent * t;
+            const double d = perpendicular.norm();
+            const auto primitive = [d](double x) {
+                return 0.5 * (x * std::hypot(x, d) + (d > 0 ? d * d * std::asinh(x / d) : 0));
+            };
+            const double edgeIntegral = primitive(t + edge.norm()) - primitive(t);
+            moment += Vector3d(tangent.y, -tangent.x, 0) * edgeIntegral;
+        }
+        const double constant = sources[0];
+        for (int i = 0; i < 3; ++i)
+            sources[i] = lambda[i] * constant - dx[i] * moment.x - dy[i] * moment.y;
+    }
+
+    const int count = doubletDegree == 2 ? 6 : 3;
+    if (self)
+    {
+        lagrangeBasis(doubletDegree, lambda, doublets);
+        for (int i = 0; i < count; ++i) doublets[i] *= 2 * PI;
+        return;
+    }
+    if (std::abs(p.z) < INPLANEPRECISION)
+    {
+        for (int i = 0; i < count; ++i) doublets[i] = 0;
+        return;
+    }
+    int vertex = -1, edgeIndex = -1;
+    const auto projection = pointPosition(p.x, p.y, vertex, edgeIndex);
+    const bool onBoundary = projection == TRIANGLE::OnEdge || projection == TRIANGLE::OnVertex;
+    if (doubletDegree == 1 && !onBoundary)
+    {
+        doubletBasisPotential(point, false, doublets, false);
+        return;
+    }
+
+    double g[6] = {};
+    if (!onBoundary)
+        computeNFIntegrals(point, nullptr, g, nullptr, true);
+    else
+    {
+        // NF moves projected boundary points to choose an angle branch.
+        // Here the solid angle is evaluated directly, and integration by parts
+        // reduces the remaining moments to nonsingular edge integrals.
+        const Vector3d r[3] = {m_Sl[0] - p, m_Sl[1] - p, m_Sl[2] - p};
+        const double a = r[0].norm(), b = r[1].norm(), c = r[2].norm();
+        const double solidAngle = 2 * atan2(std::abs(r[0].dot(r[1] * r[2])),
+            a * b * c + r[0].dot(r[1]) * c + r[1].dot(r[2]) * a + r[2].dot(r[0]) * b);
+        double sourceConstant;
+        sourceN4023Potential(point, false, sourceConstant, 0.0);
+        double x = 0, y = 0, xx = -sourceConstant, xy = 0, yy = -sourceConstant;
+        for (int i = 0; i < 3; ++i)
+        {
+            const Vector3d edge = r[(i + 1) % 3] - r[i];
+            const Vector3d tangent = edge.normalized();
+            const Vector3d normal(tangent.y, -tangent.x, 0);
+            const double t = r[i].dot(tangent);
+            const double end = t + edge.norm();
+            const Vector3d offset = r[i] - tangent * t;
+            const double d = offset.norm();
+            const double invR = asinh(end / d) - asinh(t / d);
+            const Vector3d first = offset * invR + tangent * (hypot(end, d) - hypot(t, d));
+            x -= normal.x * invR;
+            y -= normal.y * invR;
+            xx -= normal.x * first.x;
+            xy -= (normal.y * first.x + normal.x * first.y) / 2;
+            yy -= normal.y * first.y;
+        }
+        g[0] = solidAngle / std::abs(p.z);
+        g[1] = x + p.x * g[0];
+        g[2] = y + p.y * g[0];
+        g[3] = xx + 2 * p.x * x + p.x * p.x * g[0];
+        g[4] = xy + p.x * y + p.y * x + p.x * p.y * g[0];
+        g[5] = yy + 2 * p.y * y + p.y * p.y * g[0];
+    }
+    // Contract the affine barycentric products with the six 1/R^3 moments.
+    double offset[3];
+    for (int i = 0; i < 3; ++i) offset[i] = basis(0, 0, i);
+    const auto linear = [&](int i) {
+        return offset[i] * g[0] + dx[i] * g[1] + dy[i] * g[2];
+    };
+    const auto product = [&](int i, int j) {
+        return offset[i] * linear(j) + offset[j] * (dx[i] * g[1] + dy[i] * g[2])
+            + dx[i] * dx[j] * g[3] + (dx[i] * dy[j] + dy[i] * dx[j]) * g[4]
+            + dy[i] * dy[j] * g[5];
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        doublets[i] = -p.z * (doubletDegree == 1 ? linear(i) : 2 * product(i, i) - linear(i));
+        if (doubletDegree == 2)
+            doublets[3 + i] = -4 * p.z * product(i, (i + 1) % 3);
+    }
+}
