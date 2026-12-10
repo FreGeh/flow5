@@ -52,20 +52,22 @@ def run(
     from .runner import run_case
 
     try:
-        typer.echo(
-            run_case(
-                load_config(config),
-                RunSpec(
-                    panels,
-                    "linear" if method is PanelMethod.linear else "uniform",
-                    speed,
-                    alpha,
-                    threads,
-                ),
-                instrument=instrument,
-                capture=capture,
-            )
+        directory = run_case(
+            load_config(config),
+            RunSpec(
+                panels,
+                "linear" if method is PanelMethod.linear else "uniform",
+                speed,
+                alpha,
+                threads,
+            ),
+            instrument=instrument,
+            capture=capture,
         )
+        from .terminal import render_summary
+
+        typer.echo(render_summary(directory), err=True)
+        typer.echo(directory)
     except (OSError, ValueError, RuntimeError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
@@ -81,12 +83,15 @@ def sweep(
     threads: Annotated[list[int] | None, typer.Option()] = None,
     repeat: int = 1,
     config: Path = Path("bench.toml"),
+    instrument: Mode = "off",
 ):
     """Run a Cartesian product of sphere cases sequentially."""
     from .runner import run_case
 
     try:
         settings = load_config(config)
+        if instrument == "trace":
+            raise ValueError("Use bench run with --capture for an explicit trace")
         counts = panels or sorted(settings.meshes)
         if repeat < 1 or not counts or set(counts) - settings.meshes.keys():
             raise ValueError(
@@ -115,7 +120,7 @@ def sweep(
     for spec in specs:
         for _ in range(repeat):
             try:
-                typer.echo(run_case(settings, spec))
+                typer.echo(run_case(settings, spec, instrument=instrument))
             except (OSError, ValueError, RuntimeError) as error:
                 typer.echo(str(error), err=True)
                 failed = True
@@ -178,12 +183,56 @@ def plot(
         raise typer.Exit(1) from error
 
 
+def _result_roots(config: Path | None) -> list[Path]:
+    if config is not None:
+        return [load_config(config).runs]
+    roots = [load_config(Path("bench.toml")).runs]
+    baseline = Path("bench-baseline.toml")
+    if baseline.is_file():
+        roots.append(load_config(baseline).runs)
+    return roots
+
+
 @app.command()
-def inspect(run_id: str, config: Path = Path("bench.toml")):
-    """Print measured scopes, interaction counts, and captured objects."""
+def runs(limit: Annotated[int, typer.Option(min=1)] = 10, config: Path | None = None):
+    """List recent runs, including their mode and process wall time."""
+    from .terminal import format_runs, run_manifests
+
     try:
-        rows = read_profile(raw_profile(load_config(config).runs, run_id))
+        paths = run_manifests(_result_roots(config))
+        if not paths:
+            raise ValueError("No runs found")
+        typer.echo(format_runs(paths[:limit]))
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
+def inspect(
+    run_id: Annotated[str | None, typer.Argument()] = None,
+    config: Path | None = None,
+    details: bool = False,
+):
+    """Show timings and accuracy for a stored run, defaulting to the latest."""
+    from .terminal import render_summary, run_manifests
+
+    try:
+        paths = run_manifests(_result_roots(config), run_id)
+        if not paths:
+            raise ValueError(f"No run found: {run_id}" if run_id else "No runs found")
+        directory = paths[0].parent
+        typer.echo(render_summary(directory))
+        if not details:
+            return
+
+        path = directory / "raw/profile.jsonl"
+        if not path.is_file():
+            typer.echo(f"Original log: {directory / 'raw/benchmark.log'}")
+            return
+        rows = read_profile(path)
         table = call_table(rows)
+        typer.echo("\nScope durations by lane")
         typer.echo(
             table[["path", "lane", "elapsed_ms", "self_lane_ms"]].to_string(index=False)
         )

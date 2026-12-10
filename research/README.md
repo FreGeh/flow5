@@ -68,3 +68,17 @@ The profile is versioned JSONL under `raw/profile.jsonl`. Elapsed scope times us
 In this local flow5 build, `PanelAnalysis::LUfactorize` calls `openblas_set_num_threads` with flow5's thread limit. Consequently a prefixed `OPENBLAS_NUM_THREADS` does not independently constrain the LU call. Keep `--threads` fixed when comparing modes.
 
 See the [source-linked workflow](docs/workflow.md) and [verification measurements](docs/measurements.md) for the scope of the pilot.
+
+## Read results in the terminal
+
+```bash
+uv run bench run sphere --panels 320 --method linear --instrument timing
+uv run bench runs --limit 5
+uv run bench inspect
+uv run bench inspect RUN_ID --details
+uv run bench sweep sphere --panels 80 --panels 320 --method linear --instrument timing
+```
+
+A single run prints a compact report to stderr and its run directory to stdout, so shell scripts can capture the directory. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. Baseline runs display the timings available from the native flow5 log.
+
+Process wall time includes startup, geometry preparation, solver execution, and export. Structured task wall time starts at `PlaneTask::run`. Stage timers use monotonic elapsed time around the actual work. The LU timer measures the factorization call, while pre-LU array statistics and CSV export appear as **Matrix observation**. Stage times are inclusive. Worker blocks can run concurrently and their times are already inside the assembly stage. Existing profiles preserve the timing boundaries used when they were recorded.

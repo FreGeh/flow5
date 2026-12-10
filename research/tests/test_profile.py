@@ -67,6 +67,12 @@ def test_sphere_modes(tmp_path: Path):
             assert counts["self_basis"] == 80 * 7
         if mode == "trace":
             matrix = next(row for row in rows if row.get("name") == capture)
+            scopes = {row["name"]: row for row in rows if row["kind"] == "scope"}
+            observation = scopes["matrix_observation"]
+            lu = scopes["lu_factorization"]
+            assert matrix["parent"] == observation["id"]
+            assert observation["parent"] == lu["parent"]
+            assert observation["start_ns"] + observation["elapsed_ns"] <= lu["start_ns"]
             values = np.loadtxt(run / "raw" / matrix["file"], delimiter=",")
             assert values.shape == (240, 240)
             np.testing.assert_allclose(values.mean(), matrix["mean"], rtol=1e-12)
