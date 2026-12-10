@@ -30,6 +30,7 @@
 
 
 #include <p3analysis.h>
+#include "researchprofile.h"
 
 #include <mathelem.h>
 #include <matrix.h>
@@ -1279,6 +1280,17 @@ void P3Analysis::makeInfluenceMatrix()
 
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
+#ifdef FLOW5_RESEARCH_PROFILE
+            if (researchprofile::enabled())
+            {
+                const auto parent = researchprofile::current();
+                threads.emplace_back([this, iBlock, parent] {
+                    researchprofile::Scope worker("matrix_block", parent);
+                    makeMatrixBlock(iBlock);
+                });
+                continue;
+            }
+#endif
             threads.push_back(std::thread(&P3Analysis::makeMatrixBlock, this, iBlock));
         }
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)

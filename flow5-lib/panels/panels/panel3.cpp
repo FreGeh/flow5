@@ -27,6 +27,7 @@
 
 
 #include <panel3.h>
+#include "researchprofile.h"
 
 #include <constants.h>
 #include <geom_global.h>
@@ -2022,6 +2023,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
 
     if(bSelf)
     {
+        FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->self;)
         // Potential is undefined on the panel itself
         // Value is evaluated on the internal face, i.e. opposite the Normal
         // to be consistent with the INTERNAL Dirichlet BC
@@ -2034,6 +2036,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
 
     if(fabs(Ptl.z)<INPLANEPRECISION)
     {
+        FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->coplanar;)
         // the doublet potential is zero in the panel's plane outside the panel
         phi[0] = phi[1] = phi[2] = 0.0;
         return;
@@ -2041,6 +2044,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
 
     if(bUseRFF && r>s_RFF*m_MaxSize)
     {
+        FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->far;)
         phi[0]=phi[1]=phi[2] = -Ptl.z/r/r/r *m_Area/3.0;
         return;
     }
@@ -2050,6 +2054,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
 
     if(s_bUseNintcheuFata)
     {
+        FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->nf;)
         // use S. Nintcheu Fata's method
         // In-Plane Potential has been addressed above
 
@@ -2063,6 +2068,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
     }
     else
     {
+        FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->mc;)
         computeMCIntegrals(ptGlobal, false, nullptr, G3, nullptr, false);
     }
 

@@ -46,6 +46,7 @@
 
 
 #include <planetask.h>
+#include "researchprofile.h"
 
 #include <geom_params.h>
 #include <mesh_globals.h>
@@ -138,6 +139,7 @@ void PlaneTask::setT8OppList(std::vector<T8Opp> const &ranges)
 
 bool PlaneTask::initializeTask()
 {
+    FL5_SCOPE("initialize_task");
     std::string strange, strong;
     std::string lenlab = Units::lengthUnitLabel();
 
@@ -316,7 +318,9 @@ bool PlaneTask::initializeTask()
 
                 traceStdLog("Connecting triangular panels...");
 
-                if(!m_pPlane->connectTriMesh(true, false, true))
+                bool connected;
+                FL5_TIMED("connect_tri_mesh", connected = m_pPlane->connectTriMesh(true, false, true));
+                if(!connected)
                 {
                     strange = "\n   Error making trailing edge connections -- aborting.\n\n";
                     traceStdLog(strange);
@@ -2127,13 +2131,14 @@ bool PlaneTask::computeStability(PlaneOpp *pPOpp, bool bOutput)
 
 bool PlaneTask::T123458Loop()
 {
+    FL5_SCOPE("fixed_geometry_analysis");
     std::string strange, str, outstring;
 
     traceStdLog("\nSolving the problem... \n\n");
 
     m_pPA->m_nStations = m_pPlane->nStations();// for assertion checks only?
 
-    m_pPA->makeWakePanels(objects::windDirection(0,0), false);
+    FL5_TIMED("make_wake_panels", m_pPA->makeWakePanels(objects::windDirection(0,0), false));
     m_pPA->savePanels();
 
     if(!setLinearSolution()) return false;     // the matrix could not be built or factorized: no operating point can be computed
@@ -2142,7 +2147,7 @@ bool PlaneTask::T123458Loop()
 
     int N = int(m_pPA->m_uVLocal.size());
     std::vector<Vector3d> uVLocal(N), vVLocal(N), wVLocal(N); // keep a copy since these velocity arrays are modified during the calculation of derivatives
-    m_pPA->makeLocalVelocities(m_pPA->m_uRHS, m_pPA->m_vRHS, m_pPA->m_wRHS, uVLocal, vVLocal, wVLocal, objects::windDirection(0,0));
+    FL5_TIMED("unit_panel_velocities", m_pPA->makeLocalVelocities(m_pPA->m_uRHS, m_pPA->m_vRHS, m_pPA->m_wRHS, uVLocal, vVLocal, wVLocal, objects::windDirection(0,0)));
 
     traceStdLog("     done\n");
 
@@ -2167,6 +2172,7 @@ bool PlaneTask::T123458Loop()
         T8Opp const &t8opp = m_T8Opps.at(io);
 
         if(!t8opp.isActive()) continue;
+        FL5_SCOPE("operating_point");
         m_qRHS = io;
         m_Alpha = t8opp.alpha();
         m_Beta  = t8opp.beta();
@@ -2189,7 +2195,8 @@ bool PlaneTask::T123458Loop()
         if(!m_pPlPolar->isVLM())
         {
             traceStdLog("       Creating source strengths...\n");
-            m_pPA->makeSourceStrengths(objects::windDirection(m_Alpha, m_Beta));
+            FL5_TIMED("source_strengths", m_pPA->makeSourceStrengths(objects::windDirection(m_Alpha, m_Beta)));
+            FL5_OBSERVE(researchprofile::array("source_strengths", m_pPA->m_Sigma.data(), m_pPA->m_Sigma.size(), 1);)
         }
 
         if(m_pPlPolar->isVLM())
@@ -2197,14 +2204,15 @@ bool PlaneTask::T123458Loop()
         else
             traceStdLog("       Calculating doublet strengths...\n");
 
-        m_pPA->makeUnitDoubletStrengths(m_Alpha, m_Beta);
+        FL5_TIMED("doublet_strengths", m_pPA->makeUnitDoubletStrengths(m_Alpha, m_Beta));
+        FL5_OBSERVE(researchprofile::array("doublet_strengths", m_pPA->m_Mu.data(), m_pPA->m_Mu.size(), 1);)
 
 
         traceStdLog("       Calculating far field forces...\n");
 
-        computeInducedForces(m_Alpha, m_Beta, 1.0);
-
-        computeInducedDrag(  m_Alpha, m_Beta, 1.0);
+        FL5_TIMED("far_field_forces",
+            computeInducedForces(m_Alpha, m_Beta, 1.0);
+            computeInducedDrag(m_Alpha, m_Beta, 1.0));
 
 
         if(m_pPlPolar->isType1() || m_pPlPolar->isType5())
@@ -2248,15 +2256,18 @@ bool PlaneTask::T123458Loop()
         m_pPA->m_uVLocal = uVLocal;
         m_pPA->m_vVLocal = vVLocal;
         m_pPA->m_wVLocal = wVLocal;
-        m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal);
-        m_pPA->computeOnBodyCp(1.0, VInf, VLocal, m_pPA->m_Cp);
+        FL5_TIMED("surface_velocity", m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal));
+        FL5_TIMED("pressure_coefficients", m_pPA->computeOnBodyCp(1.0, VInf, VLocal, m_pPA->m_Cp));
+        FL5_OBSERVE(researchprofile::array("pressure_coefficients", m_pPA->m_Cp.data(), m_pPA->m_Cp.size(), 1);)
         if (isCancelled()) return true;
 
         scaleResultsToSpeed(1.0, m_QInf);
 
         str = "       Calculating plane\n";
         traceStdLog(str);
-        PlaneOpp *pPOpp = computePlane(m_Ctrl, m_Alpha, m_Beta, m_pPlPolar->phi(), m_QInf, mass, CoG, false);
+        PlaneOpp *pPOpp;
+        FL5_TIMED("aerodynamic_postprocessing",
+            pPOpp = computePlane(m_Ctrl, m_Alpha, m_Beta, m_pPlPolar->phi(), m_QInf, mass, CoG, false));
         if(!pPOpp)
         {
             traceStdLog("\n          Error generating the operating point... discarding\n\n");
@@ -2621,6 +2632,7 @@ void PlaneTask::setControlPositions(PlaneXfl const *pPlaneXfl, PlanePolar const 
  */
 void PlaneTask::run()
 {
+    FL5_SCOPE("plane_task");
     if(!initializeTask())
     {
         m_bWarning = m_bError = true;
@@ -3151,12 +3163,14 @@ void PlaneTask::getVelocityVector(Vector3d const &C, double coreradius, bool bMu
 
 bool PlaneTask::setLinearSolution()
 {
+    FL5_SCOPE("linear_solution");
     std::string strange;
 
     auto start = std::chrono::system_clock::now();
 
     traceStdLog("   Making the unit RHS vectors...");
-    m_pPA->makeUnitRHSVectors();
+    FL5_TIMED("unit_rhs", m_pPA->makeUnitRHSVectors());
+    FL5_OBSERVE(researchprofile::array("unit_rhs_x", m_pPA->m_uRHS.data(), m_pPA->m_uRHS.size(), 1);)
 
     auto end = std::chrono::system_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
@@ -3168,7 +3182,7 @@ bool PlaneTask::setLinearSolution()
     if (isCancelled()) return true;
 
     traceStdLog("   Making the influence matrix...");
-    m_pPA->makeInfluenceMatrix();
+    FL5_TIMED("influence_matrix", m_pPA->makeInfluenceMatrix());
 
     end = std::chrono::system_clock::now();
     duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
@@ -3187,7 +3201,7 @@ bool PlaneTask::setLinearSolution()
     if(!m_pPlPolar->isVLM())
     {
         traceStdLog("   Adding the wake's contribution...");
-        m_pPA->addWakeContribution();
+        FL5_TIMED("wake_contribution", m_pPA->addWakeContribution());
 
 
         end = std::chrono::system_clock::now();

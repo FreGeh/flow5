@@ -33,6 +33,7 @@
 #include <geom_global.h>
 #include <gqtriangle.h>
 #include <p3linanalysis.h>
+#include "researchprofile.h"
 #include <panel3.h>
 #include <polar3d.h>
 
@@ -60,6 +61,7 @@ P3LinAnalysis::P3LinAnalysis() : P3Analysis()
 
 void P3LinAnalysis::makeMatrixBlock(int iBlock)
 {
+    FL5_OBSERVE(researchprofile::MatrixBlockCounts counts;)
     int N = nPanels()*3;
     double sp[]={0,0,0,0,0,0,0,0,0};
     // for each panel
@@ -77,9 +79,15 @@ void P3LinAnalysis::makeMatrixBlock(int iBlock)
             Panel3 const &p3k = m_Panel3.at(k3);
 
             if(m_pPolar3d->bNeumann() || p3i.isMidPanel())
+            {
+                FL5_OBSERVE(if (counts.values) ++counts.values->velocityPairs;)
                 p3i.scalarProductDoubletVelocity(p3k, sp);
+            }
             else
+            {
+                FL5_OBSERVE(if (counts.values) ++counts.values->potentialPairs;)
                 p3i.scalarProductDoubletPotential(p3k, i3==k3, sp);
+            }
 
             if(std::isnan(sp[0]) || std::isnan(sp[1]) || std::isnan(sp[2]))
             {
@@ -105,6 +113,7 @@ void P3LinAnalysis::makeMatrixBlock(int iBlock)
 
             if(m_pPolar3d->bGroundEffect() || m_pPolar3d->bFreeSurfaceEffect())
             {
+                FL5_OBSERVE(if (counts.values) ++counts.values->reflectedPairs;)
                 double coef = m_pPolar3d->bGroundEffect() ? 1.0 : -1.0;
                 // add the contribution of the symmetric panel below the water's surface
                 // This is done slightly differently than for the uniform methods:

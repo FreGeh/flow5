@@ -30,6 +30,7 @@
 
 
 #include <panelanalysis.h>
+#include "researchprofile.h"
 
 #include <gaussquadrature.h>
 #include <objects_global.h>
@@ -200,6 +201,7 @@ void PanelAnalysis::releasePanelArrays()
  */
 bool PanelAnalysis::LUfactorize()
 {
+    FL5_SCOPE("lu_factorization");
 #ifdef OPENBLAS
     openblas_set_num_threads(s_MaxThreads);
 
@@ -211,6 +213,11 @@ bool PanelAnalysis::LUfactorize()
     lapack_int lda = matSize();
     m_ipiv.resize(matSize());
     lapack_int info = -1;
+    FL5_OBSERVE(
+        if (s_bDoublePrecision) researchprofile::array("matrix_before_lu", m_aijd.data(), n, n);
+        else researchprofile::array("matrix_before_lu", m_aijf.data(), n, n);
+        researchprofile::routine(s_bDoublePrecision ? "dgetrf" : "sgetrf", n, 1);
+    )
 
     if(s_bDoublePrecision)
     {
@@ -237,6 +244,7 @@ bool PanelAnalysis::LUfactorize()
 */
 void PanelAnalysis::backSubUnitRHS(double *uRHS, double *vRHS, double *wRHS, double *pRHS, double *qRHS, double *rRHS)
 {
+    FL5_SCOPE("back_substitution");
 #ifdef INTEL_MKL
     mkl_set_num_threads(s_MaxThreads);
 #endif
@@ -248,6 +256,9 @@ void PanelAnalysis::backSubUnitRHS(double *uRHS, double *vRHS, double *wRHS, dou
     lapack_int nrhs = 1;
     lapack_int ldb = n;
     lapack_int info = 0;
+    FL5_OBSERVE(researchprofile::routine(s_bDoublePrecision ? "dgetrs" : "sgetrs", n,
+        int(uRHS != nullptr) + int(vRHS != nullptr) + int(wRHS != nullptr)
+        + int(pRHS != nullptr) + int(qRHS != nullptr) + int(rRHS != nullptr));)
 
     if(s_bDoublePrecision)
     {

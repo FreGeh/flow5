@@ -245,3 +245,9 @@ LIBS += \
     -lTKXSBase \
     -lTKernel \
 
+
+# Enable research profiling by passing CONFIG+=research_profile to qmake.
+contains(CONFIG, research_profile) {
+    DEFINES += FLOW5_RESEARCH_PROFILE
+    SOURCES += research/researchprofile.cpp
+}
