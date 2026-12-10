@@ -201,7 +201,6 @@ void PanelAnalysis::releasePanelArrays()
  */
 bool PanelAnalysis::LUfactorize()
 {
-    FL5_SCOPE("lu_factorization");
 #ifdef OPENBLAS
     openblas_set_num_threads(s_MaxThreads);
 
@@ -214,21 +213,27 @@ bool PanelAnalysis::LUfactorize()
     m_ipiv.resize(matSize());
     lapack_int info = -1;
     FL5_OBSERVE(
-        if (s_bDoublePrecision) researchprofile::array("matrix_before_lu", m_aijd.data(), n, n);
-        else researchprofile::array("matrix_before_lu", m_aijf.data(), n, n);
-        researchprofile::routine(s_bDoublePrecision ? "dgetrf" : "sgetrf", n, 1);
+        if (researchprofile::statistics())
+        {
+            FL5_SCOPE("matrix_observation");
+            if (s_bDoublePrecision) researchprofile::array("matrix_before_lu", m_aijd.data(), n, n);
+            else researchprofile::array("matrix_before_lu", m_aijf.data(), n, n);
+        }
     )
 
-    if(s_bDoublePrecision)
     {
-        dgetrf_(&n, &n, m_aijd.data(), &lda, m_ipiv.data(), &info);
-    }
-    else
-    {
-        //solve single precision
-        sgetrf_(&n, &n, m_aijf.data(), &lda, m_ipiv.data(), &info);
+        FL5_SCOPE("lu_factorization");
+        if(s_bDoublePrecision)
+        {
+            dgetrf_(&n, &n, m_aijd.data(), &lda, m_ipiv.data(), &info);
+        }
+        else
+        {
+            sgetrf_(&n, &n, m_aijf.data(), &lda, m_ipiv.data(), &info);
+        }
     }
 
+    FL5_OBSERVE(researchprofile::routine(s_bDoublePrecision ? "dgetrf" : "sgetrf", n, 1);)
     if(info>0 || info <0)
     {
         traceStdLog("         Singular Matrix.... Aborting calculation...\n");
