@@ -408,6 +408,7 @@ void P3LinAnalysis::backSubUnitRHS(double *uRHS, double *vRHS, double*wRHS, doub
 {
     PanelAnalysis::backSubUnitRHS(uRHS, vRHS, wRHS, pRHS, qRHS, rRHS);
 
+    FL5_SCOPE("copy_elementary_solutions");
     int size = nPanels()*3 * sizeof(double);
 
     if(uRHS)
@@ -550,33 +551,39 @@ void P3LinAnalysis::makeLocalVelocities(std::vector<double> const &uRHS, const s
     std::vector<Vector3d> uGlobal(nNodes());
     std::vector<Vector3d> vGlobal, wGlobal;
 
-    /** @todo should use modified node array instead in case of T67 polars*/
-    TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, uRHS, uNodes, valmin, valmax, coef);
-    if(vRHS.size())
     {
-        vNodes.resize(nNodes());
-        vGlobal.resize(nNodes());
-        TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, vRHS, vNodes, valmin, valmax, coef);
+        FL5_SCOPE("interpolate_node_strengths");
+        /** @todo should use modified node array instead in case of T67 polars*/
+        TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, uRHS, uNodes, valmin, valmax, coef);
+        if(vRHS.size())
+        {
+            vNodes.resize(nNodes());
+            vGlobal.resize(nNodes());
+            TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, vRHS, vNodes, valmin, valmax, coef);
+        }
+
+        if(vRHS.size())
+        {
+            vNodes.resize(nNodes());
+            vGlobal.resize(nNodes());
+            TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, vRHS, vNodes, valmin, valmax, coef);
+        }
+
+        if(wRHS.size())
+        {
+            wNodes.resize(nNodes());
+            wGlobal.resize(nNodes());
+            TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, wRHS, wNodes, valmin, valmax, coef);
+        }
+
     }
 
-    if(vRHS.size())
-    {
-        vNodes.resize(nNodes());
-        vGlobal.resize(nNodes());
-        TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, vRHS, vNodes, valmin, valmax, coef);
-    }
-
-    if(wRHS.size())
-    {
-        wNodes.resize(nNodes());
-        wGlobal.resize(nNodes());
-        TriMesh::makeNodeValues(m_pRefTriMesh->nodes(), m_Panel3, wRHS, wNodes, valmin, valmax, coef);
-    }
-
-    for(int in=0; in<nNodes(); in++)
-    {
-        makeNodeDoubletSurfaceVelocity(in, uNodes, vNodes, wNodes, uGlobal[in], vGlobal[in], wGlobal[in]);
-    }
+    FL5_TIMED("reconstruct_node_velocities",
+        for(int in=0; in<nNodes(); in++)
+        {
+            makeNodeDoubletSurfaceVelocity(in, uNodes, vNodes, wNodes, uGlobal[in], vGlobal[in], wGlobal[in]);
+        });
+    FL5_SCOPE("map_velocities_to_panels");
     // rebuild the array of doublet densities at the panel's nodes
     for(int ip=0; ip<nPanels(); ip++)
     {

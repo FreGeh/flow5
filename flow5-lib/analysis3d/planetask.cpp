@@ -250,7 +250,7 @@ bool PlaneTask::initializeTask()
         traceStdLog("Checking element sizes\n");
         std::vector<int> criticals;
         std::vector<double> sizes;
-        m_pPlane->triMesh().checkElementSize(Vortex::coreRadius(), criticals, sizes);
+        FL5_TIMED("mesh_element_check", m_pPlane->triMesh().checkElementSize(Vortex::coreRadius(), criticals, sizes));
         if(criticals.size()>0)
         {
             strange = "The element size is incompatible with the vortex core size.\n"
@@ -304,11 +304,11 @@ bool PlaneTask::initializeTask()
         case xfl::T7POLAR:
         case xfl::T8POLAR:
         {
-            m_pPlane->restoreMesh();
+            FL5_TIMED("restore_mesh", m_pPlane->restoreMesh());
 
             std::string outstring;
             // rotate the flaps in position before connecting to prevent connections at flap edges if deflection is non-zero
-            if(pPlaneXfl) pPlaneXfl->setFlaps(m_pPlPolar, 0.0, outstring);
+            if(pPlaneXfl) { FL5_TIMED("configure_flaps", pPlaneXfl->setFlaps(m_pPlPolar, 0.0, outstring)); }
             traceStdLog(outstring);
 
             auto start = std::chrono::system_clock::now();
@@ -350,8 +350,8 @@ bool PlaneTask::initializeTask()
 
             else if(m_pPlPolar->isTriangleMethod())
             {
-                m_pP3A->setTriMesh(m_pPlane->triMesh());
-                m_pP3A->initializeAnalysis(m_pPlPolar, m_nRHS);
+                FL5_TIMED("bind_analysis_mesh", m_pP3A->setTriMesh(m_pPlane->triMesh()));
+                FL5_TIMED("allocate_analysis", m_pP3A->initializeAnalysis(m_pPlPolar, m_nRHS));
             }
 
             break;
@@ -433,7 +433,7 @@ bool PlaneTask::initializeTask()
     if(isCancelled()) return false;
 
     traceStdLog("Allocating result arrays\n");
-    allocatePlaneResultArrays();
+    FL5_TIMED("allocate_results", allocatePlaneResultArrays());
 
     return true;
 }
@@ -2139,7 +2139,7 @@ bool PlaneTask::T123458Loop()
     m_pPA->m_nStations = m_pPlane->nStations();// for assertion checks only?
 
     FL5_TIMED("make_wake_panels", m_pPA->makeWakePanels(objects::windDirection(0,0), false));
-    m_pPA->savePanels();
+    FL5_TIMED("save_panels", m_pPA->savePanels());
 
     if(!setLinearSolution()) return false;     // the matrix could not be built or factorized: no operating point can be computed
 
@@ -2210,9 +2210,8 @@ bool PlaneTask::T123458Loop()
 
         traceStdLog("       Calculating far field forces...\n");
 
-        FL5_TIMED("far_field_forces",
-            computeInducedForces(m_Alpha, m_Beta, 1.0);
-            computeInducedDrag(m_Alpha, m_Beta, 1.0));
+        FL5_TIMED("far_field_forces", computeInducedForces(m_Alpha, m_Beta, 1.0));
+        FL5_TIMED("far_field_drag", computeInducedDrag(m_Alpha, m_Beta, 1.0));
 
 
         if(m_pPlPolar->isType1() || m_pPlPolar->isType5())
@@ -2253,15 +2252,16 @@ bool PlaneTask::T123458Loop()
         std::fill(VInf.begin(), VInf.end(), objects::windDirection(m_Alpha, m_Beta));
 
         // Save a little time by restoring the unit velocty fields instead of recalculating them
-        m_pPA->m_uVLocal = uVLocal;
-        m_pPA->m_vVLocal = vVLocal;
-        m_pPA->m_wVLocal = wVLocal;
+        FL5_TIMED("restore_unit_velocities",
+            m_pPA->m_uVLocal = uVLocal;
+            m_pPA->m_vVLocal = vVLocal;
+            m_pPA->m_wVLocal = wVLocal);
         FL5_TIMED("surface_velocity", m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal));
         FL5_TIMED("pressure_coefficients", m_pPA->computeOnBodyCp(1.0, VInf, VLocal, m_pPA->m_Cp));
         FL5_OBSERVE(researchprofile::array("pressure_coefficients", m_pPA->m_Cp.data(), m_pPA->m_Cp.size(), 1);)
         if (isCancelled()) return true;
 
-        scaleResultsToSpeed(1.0, m_QInf);
+        FL5_TIMED("scale_results_to_speed", scaleResultsToSpeed(1.0, m_QInf));
 
         str = "       Calculating plane\n";
         traceStdLog(str);
@@ -2286,7 +2286,7 @@ bool PlaneTask::T123458Loop()
             traceStdLog("          Skipping derivatives and eigenthings\n");
         }
 
-        storePOpp(pPOpp);
+        FL5_TIMED("store_operating_point", storePOpp(pPOpp));
 
         traceEndOppLog(m_Alpha);
         traceStdLog("          Done operating point\n\n");

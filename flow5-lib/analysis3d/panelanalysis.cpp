@@ -487,6 +487,17 @@ void PanelAnalysis::makeUnitRHSVectors()
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
 //            futureSync.addFuture(QtConcurrent::run(&PanelAnalysis::makeUnitRHSBlock, this, iBlock));
+#ifdef FLOW5_RESEARCH_PROFILE
+            if (researchprofile::enabled())
+            {
+                const auto parent = researchprofile::current();
+                threads.emplace_back([this, iBlock, parent] {
+                    researchprofile::Scope worker("rhs_block", parent);
+                    makeUnitRHSBlock(iBlock);
+                });
+                continue;
+            }
+#endif
             threads.push_back(std::thread(&PanelAnalysis::makeUnitRHSBlock, this, iBlock));
         }
 
@@ -569,6 +580,17 @@ void PanelAnalysis::makeWakeContribution()
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
 //            futureSync.addFuture(QtConcurrent::run(&PanelAnalysis::makeWakeMatrixBlock, this, iBlock));
+#ifdef FLOW5_RESEARCH_PROFILE
+            if (researchprofile::enabled())
+            {
+                const auto parent = researchprofile::current();
+                threads.emplace_back([this, iBlock, parent] {
+                    researchprofile::Scope worker("wake_block", parent);
+                    makeWakeMatrixBlock(iBlock);
+                });
+                continue;
+            }
+#endif
             threads.push_back(std::thread(&PanelAnalysis::makeWakeMatrixBlock, this, iBlock));
 
         }

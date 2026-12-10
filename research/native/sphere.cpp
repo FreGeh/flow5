@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include <QCoreApplication>
+#include "researchprofile.h"
 #include <gmsh.h>
 #include <api.h>
 #include <flow5-io.h>
@@ -24,11 +25,15 @@ int main(int argc, char **argv)
         return 2;
     }
     try {
+        FL5_SCOPE("sphere_driver");
         std::string log;
-        gmsh::initialize();
-        gmsh::option::setNumber("General.Terminal", 0);
+        FL5_TIMED("initialize_gmsh",
+            gmsh::initialize();
+            gmsh::option::setNumber("General.Terminal", 0));
         std::cout << fl5::versionName(true) << std::endl;
-        if (!io::loadProject(argv[1], log))
+        bool loaded;
+        FL5_TIMED("load_project", loaded = io::loadProject(argv[1], log));
+        if (!loaded)
             throw std::runtime_error(log);
         PlaneXfl *plane = nullptr;
         for (int i = 0; i < Objects3d::nPlanes(); ++i) {
@@ -41,46 +46,54 @@ int main(int argc, char **argv)
         if (!plane)
             throw std::runtime_error("Sphere plane missing from project");
 
-        plane->makePlane(true, false, true);
-        auto *polar = new PlanePolar;
-        polar->setName("benchmark");
-        polar->setPlaneName(plane->name());
-        polar->setType(xfl::T1POLAR);
-        const std::string method(argv[3]);
-        if (method != "linear" && method != "uniform")
-            throw std::runtime_error("Unknown triangle method");
-        polar->setAnalysisMethod(method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM);
-        polar->setThinSurfaces(false);
-        polar->setViscous(false);
-        polar->setVortonWake(false);
-        polar->setVelocity(std::stod(argv[4]));
-        polar->setBetaSpec(0);
-        Objects3d::insertPlanePolar(polar);
-
-        PanelAnalysis::setMaxThreadCount(std::stoi(argv[6]));
-        PanelAnalysis::setDoublePrecision(true);
+        FL5_TIMED("prepare_plane", plane->makePlane(true, false, true));
         PlaneTask task;
-        task.outputToStdIO(true);
-        task.setKeepOpps(true);
-        task.setObjects(plane, polar);
-        task.setComputeDerivatives(false);
-        task.setOppList({std::stod(argv[5])});
+        {
+            FL5_SCOPE("configure_analysis");
+            auto *polar = new PlanePolar;
+            polar->setName("benchmark");
+            polar->setPlaneName(plane->name());
+            polar->setType(xfl::T1POLAR);
+            const std::string method(argv[3]);
+            if (method != "linear" && method != "uniform")
+                throw std::runtime_error("Unknown triangle method");
+            polar->setAnalysisMethod(method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM);
+            polar->setThinSurfaces(false);
+            polar->setViscous(false);
+            polar->setVortonWake(false);
+            polar->setVelocity(std::stod(argv[4]));
+            polar->setBetaSpec(0);
+            Objects3d::insertPlanePolar(polar);
+
+            PanelAnalysis::setMaxThreadCount(std::stoi(argv[6]));
+            PanelAnalysis::setDoublePrecision(true);
+            task.outputToStdIO(true);
+            task.setKeepOpps(true);
+            task.setObjects(plane, polar);
+            task.setComputeDerivatives(false);
+            task.setOppList({std::stod(argv[5])});
+        }
         task.run();
         if (task.planeOppList().size() != 1)
             throw std::runtime_error("Expected one fresh operating point");
 
         const auto *opp = task.planeOppList().front();
-        std::string main_data, panel_data;
-        opp->exportMainDataToString(plane, main_data, xfl::TXT, " ");
-        opp->exportPanel3DataToString(plane, polar, xfl::TXT, " ", panel_data);
         std::filesystem::path output(argv[7]);
-        std::ofstream pressure(output / "pressure.txt");
-        pressure << main_data << panel_data;
-        pressure.close();
-        if (!pressure)
-            throw std::runtime_error("Could not write pressure export");
+        std::string main_data, panel_data;
+        {
+            FL5_SCOPE("export_pressure");
+            opp->exportMainDataToString(plane, main_data, xfl::TXT, " ");
+            opp->exportPanel3DataToString(plane, polar, xfl::TXT, " ", panel_data);
+            std::ofstream pressure(output / "pressure.txt");
+            pressure << main_data << panel_data;
+            pressure.close();
+            if (!pressure)
+                throw std::runtime_error("Could not write pressure export");
+        }
         auto stl = QString::fromStdString((output / "mesh.stl").string());
-        if (io::exportTriMeshToSTL(stl, 1.0, plane->triMesh()) < 0)
+        int mesh_result;
+        FL5_TIMED("export_mesh", mesh_result = io::exportTriMeshToSTL(stl, 1.0, plane->triMesh()));
+        if (mesh_result < 0)
             std::cerr << "Could not write STL export\n";
         return 0;
     } catch (const std::exception &error) {

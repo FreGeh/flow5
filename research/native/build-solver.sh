@@ -34,5 +34,5 @@ printf '%s\n' "$mode" > "$build/.research-build-mode"
       make -j "${FLOW5_BUILD_JOBS:-4}" "sub-$project-make_first"
   done
 )
-bash "$research/native/build.sh" "$root" "$build"
+bash "$research/native/build.sh" "$root" "$build" "$mode"
 python3 "$research/native/seal-build.py" "$root" "$build" "$mode" "$revision"
