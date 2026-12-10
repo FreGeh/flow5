@@ -28,7 +28,7 @@ Configuration lives in [bench.toml](bench.toml). The primary analysis interface 
 Run these commands from `flow5-research`. For first-time setup, build the adapter against the existing sibling flow5 build and install the locked Python environment. [Setup instructions](README.md)
 
 ```bash
-bash native/build.sh
+bash native/build-solver.sh profile
 uv sync --locked --group analysis
 ```
 
@@ -80,7 +80,7 @@ OPENBLAS_NUM_THREADS=1 uv run bench sweep sphere \
   --threads 1 --threads 2 --threads 4 --repeat 3
 ```
 
-This proposes a controlled **flow5 thread-scaling experiment** with OpenBLAS fixed at one thread. Those specific thread-scaling results have yet to be established. Holding OpenBLAS fixed makes it easier to attribute differences to the flow5 thread setting. Changing `OPENBLAS_NUM_THREADS` while holding `--threads` fixed is a separate experiment.
+This proposes a thread-scaling experiment. The tested OpenBLAS build sets its runtime thread count from flow5’s limit inside `LUfactorize`. The environment prefix sets the initial count and flow5 can override it at LU. This command therefore compares the combined effects of changing the flow5 setting. Those scaling measurements remain to be established.
 
 ### F. How do I review or present the outputs?
 

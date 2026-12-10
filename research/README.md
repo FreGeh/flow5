@@ -1,19 +1,21 @@
 # flow5 sphere benchmarks
 
-This project runs the existing flow5 solver, preserves native outputs, and evaluates pressure and performance. It uses the independent checkout at `../flow5`.
+This directory contains a sphere benchmark and computational profiling tools for the enclosing flow5 checkout. The adapter loads the original sphere project and calls flow5's native solver and exporters.
 
 ## Setup
 
-Install uv and build the sibling flow5 checkout. On Linux, build the small project reader and solver launcher against the same flow5 libraries. It needs a C++20 compiler and development headers for Qt 6 Core, Gmsh, and Open CASCADE.
+Build from a committed solver tree on the research branch. On Linux this requires qmake6, make, a C++20 compiler and development headers for Qt 6 Core, Gmsh, Open CASCADE and OpenBLAS.
 
 ```bash
-bash native/build.sh
-uv sync --group analysis
+cd research
+uv sync --locked --group analysis
+bash native/build-solver.sh profile
+bash native/build-solver.sh baseline
 ```
 
-Set executable, library, project, and run paths in `bench.toml`. Relative paths are resolved from that file. The build script accepts an optional flow5 checkout and build directory. Rebuild the launcher after changing the flow5 build.
+The two builds live in separate ignored directories. The profile build supports all modes, while the baseline compiles the instrumentation calls out. The runner verifies the recorded source trees, adapter hash and actual linked library identities before starting a project-backed simulation. Build again after changing solver source. Paths and library directories are resolved relative to `bench.toml` or `bench-baseline.toml`.
 
-The stock script runner constructs its analysis list from plane XML, and the XML exporter omits STL fuselages. The launcher loads the original `sphere.fl5` and uses the public `PlaneTask` and native pressure/mesh exporters. It explicitly builds the loaded plane before solving. For XML-compatible analyses the Python runner can instead launch the configured executable with native XML. Configure a mesh with `plane` and `polar` paths in place of `project`. Rectangular wing benchmarking is a follow-on and needs its own case assets and validation.
+The stock XML runner requires explicit plane definitions and the plane XML writer omits STL fuselages. The sphere adapter instead loads the bundled project through the public flow5 API. Rectangular-wing benchmarking remains future work.
 
 ## Run and inspect
 
@@ -44,3 +46,25 @@ FLOW5_INTEGRATION=1 uv run pytest
 ```
 
 Use the notebook for analysis across runs. Its run table lists the pressure errors, wall time, matrix size, and matrix memory for each completed case. The detailed pressure and stage figures default to the finest available zero-alpha linear case. Set `run_id` in the first code cell to inspect a different run. For a standalone stage figure, use `bench plot runtime --run-id RUN_ID`.
+
+
+## Investigate solver work
+
+```bash
+uv run bench run sphere --panels 80 --method linear --config bench-baseline.toml
+uv run bench run sphere --panels 320 --method linear --instrument timing
+uv run bench run sphere --panels 320 --method linear --threads 2 --instrument statistics
+uv run bench run sphere --panels 80 --method linear --instrument trace --capture matrix_before_lu
+uv run bench inspect RUN_ID
+uv run bench plot workflow --run-id RUN_ID
+uv run --group analysis jupyter lab notebooks/workflow.ipynb
+FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
+```
+
+Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. In the profile build, `off` retains native logging, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds one explicitly selected full CSV capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
+
+The profile is versioned JSONL under `raw/profile.jsonl`. Elapsed scope times use a monotonic clock. Same-lane self time subtracts nested same-lane scopes. Parent elapsed time already includes waiting for workers. Adding worker elapsed times gives accumulated worker duration, never sequential elapsed time or CPU time. The instrumented timings include observer overhead.
+
+In this local flow5 build, `PanelAnalysis::LUfactorize` calls `openblas_set_num_threads` with flow5's thread limit. Consequently a prefixed `OPENBLAS_NUM_THREADS` does not independently constrain the LU call. Keep `--threads` fixed when comparing modes.
+
+See the [source-linked workflow](docs/workflow.md) and [verification measurements](docs/measurements.md) for the scope of the pilot.
