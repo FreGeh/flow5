@@ -1,6 +1,5 @@
 """Execute one isolated analysis and persist its provenance and results."""
 
-import hashlib
 import json
 import math
 import os
@@ -14,9 +13,11 @@ from uuid import uuid4
 
 import pyvista as pv
 
+from .build_identity import sha256, verify_build
 from .config import Config, RunSpec
 from .native import write_inputs
 from .parsing import parse_log, read_panel_cp
+from .profile import Capture, Mode, read_profile
 from .sphere import compare_sphere
 
 
@@ -28,12 +29,19 @@ def write_json(path: Path, data: object) -> None:
     temporary.replace(path)
 
 
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def run_case(config: Config, spec: RunSpec) -> Path:
+def run_case(
+    config: Config,
+    spec: RunSpec,
+    *,
+    instrument: Mode = "off",
+    capture: Capture | None = None,
+) -> Path:
+    if (instrument == "trace") != (capture is not None):
+        raise ValueError("Trace mode requires one --capture selection")
+    if capture == "matrix_before_lu" and spec.panels > 80:
+        raise ValueError(
+            "Full matrix capture is limited to the configured 80-panel sphere"
+        )
     if spec.panels not in config.meshes:
         raise ValueError(f"No native plane asset configured for {spec.panels} panels")
     mesh = config.meshes[spec.panels]
@@ -49,6 +57,7 @@ def run_case(config: Config, spec: RunSpec) -> Path:
         "spec": asdict(spec),
         "family": mesh.family,
         "precision": "double",
+        "instrumentation": {"mode": instrument, "capture": capture},
         "center": mesh.center,
         "status": "running",
         "started_utc": started.isoformat(),
@@ -66,7 +75,7 @@ def run_case(config: Config, spec: RunSpec) -> Path:
             driver = config.sphere_driver
             if driver is None or not driver.is_file():
                 raise ValueError(
-                    "Build the project-backed sphere driver with bash native/build.sh"
+                    "Build the project-backed sphere driver with bash native/build-solver.sh"
                 )
             command = [
                 str(driver),
@@ -94,12 +103,33 @@ def run_case(config: Config, spec: RunSpec) -> Path:
         stdout_path = log_path if project_mode else raw / "stdout.txt"
         env = os.environ.copy()
         env["LC_ALL"] = "C"
+        for key in (
+            "FLOW5_PROFILE",
+            "FLOW5_PROFILE_MODE",
+            "FLOW5_CAPTURE",
+            "LD_PRELOAD",
+            "LD_AUDIT",
+        ):
+            env.pop(key, None)
+        profile = raw / "profile.jsonl"
+        if instrument != "off":
+            env.update(FLOW5_PROFILE=str(profile), FLOW5_PROFILE_MODE=instrument)
+            if capture:
+                env["FLOW5_CAPTURE"] = capture
         env["LD_LIBRARY_PATH"] = os.pathsep.join(
             [
                 *(str(path) for path in config.library_dirs),
                 *filter(None, [env.get("LD_LIBRARY_PATH")]),
             ]
         )
+        if project_mode:
+            manifest["solver_build"] = verify_build(
+                Path(command[0]), config.library_dirs, env
+            )
+            if instrument != "off" and manifest["solver_build"]["mode"] != "profile":
+                raise ValueError("Instrumentation requires a profiling-enabled build")
+        elif instrument != "off":
+            raise ValueError("Instrumentation is supported through the sphere adapter")
         package = Path(__file__).parent
         libraries = [
             library
@@ -146,6 +176,17 @@ def run_case(config: Config, spec: RunSpec) -> Path:
             manifest["wall_seconds"] = perf_counter() - start
         manifest["returncode"] = process.returncode
         process.check_returncode()
+        if instrument != "off":
+            if not profile.is_file():
+                raise ValueError(
+                    "Solver produced no profile. Select a profiling-enabled flow5 build."
+                )
+            observations = read_profile(profile, instrument)
+            if capture and not any(
+                record.get("name") == capture and "file" in record
+                for record in observations
+            ):
+                raise ValueError(f"Requested capture unavailable: {capture}")
         log = log_path.read_text(encoding="utf-8", errors="replace")
         manifest["flow5_log_header"] = next(iter(log.splitlines()), "")
         metrics = parse_log(log)

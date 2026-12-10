@@ -15,6 +15,8 @@ def load_runs(root: Path) -> pd.DataFrame:
         manifest = json.loads(path.read_text())
         if manifest["status"] != "succeeded":
             continue
+        if manifest.get("instrumentation", {}).get("mode", "off") != "off":
+            continue
         run = path.parent
         metrics = json.loads((run / "results/metrics.json").read_text())
         env = manifest["environment"]
@@ -255,4 +257,34 @@ def scaling_plot(runs: pd.DataFrame):
         format_axis(axis)
     handles, labels = axes[0].get_legend_handles_labels()
     axes[0].legend(handles, labels, frameon=False, fontsize=8)
+    return fig
+
+
+def workflow_plot(rows: list[dict]):
+    from .profile import call_table
+
+    table = call_table(rows)
+    origin = table["start_ns"].min()
+    visible = table[table["name"] != "matrix_block"]
+    fig, axis = plt.subplots(
+        figsize=(9, max(3, len(visible) * 0.30)), layout="constrained"
+    )
+    labels = []
+    for index, row in enumerate(visible.itertuples(index=False)):
+        depth = row.path.count("/")
+        labels.append("   " * depth + row.name.replace("_", " "))
+        axis.barh(
+            index,
+            row.elapsed_ms,
+            left=(row.start_ns - origin) / 1e6,
+            height=0.66,
+            color=("#1e6678" if depth <= 1 else "#58939f"),
+        )
+    axis.set_yticks(range(len(labels)), labels)
+    axis.invert_yaxis()
+    axis.set(
+        title="Solver execution timeline", xlabel="Elapsed time from solver entry (ms)"
+    )
+    format_axis(axis)
+    axis.grid(False, axis="y")
     return fig

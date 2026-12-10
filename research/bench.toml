@@ -1,7 +1,7 @@
 [flow5]
-executable = "../build/flow5-app/flow5"
-sphere_driver = "native/sphere-native"
-library_dirs = ["../build/XFoil-lib", "../build/flow5-lib", "../build/flow5-io-lib"]
+executable = "../build-profile/flow5-app/flow5"
+sphere_driver = "../build-profile/sphere-native"
+library_dirs = ["../build-profile/XFoil-lib", "../build-profile/flow5-lib", "../build-profile/flow5-io-lib"]
 timeout_seconds = 600
 
 [paths]

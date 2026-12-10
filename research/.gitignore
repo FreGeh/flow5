@@ -5,3 +5,5 @@ __pycache__/
 runs/
 .ipynb_checkpoints/
 /native/sphere-native
+/runs-baseline/
+/native/sphere-baseline

@@ -8,6 +8,14 @@ from typing import Annotated
 import typer
 
 from .config import RunSpec, load_config
+from .profile import (
+    Capture,
+    Mode,
+    call_table,
+    interaction_counts,
+    raw_profile,
+    read_profile,
+)
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -25,6 +33,7 @@ class Figure(str, Enum):
     convergence = "convergence"
     runtime = "runtime"
     scaling = "scaling"
+    workflow = "workflow"
 
 
 @app.command()
@@ -36,6 +45,8 @@ def run(
     alpha: float = 0,
     threads: int = 1,
     config: Path = Path("bench.toml"),
+    instrument: Mode = "off",
+    capture: Capture | None = None,
 ):
     """Run one operating point."""
     from .runner import run_case
@@ -51,6 +62,8 @@ def run(
                     alpha,
                     threads,
                 ),
+                instrument=instrument,
+                capture=capture,
             )
         )
     except (OSError, ValueError, RuntimeError) as error:
@@ -118,12 +131,27 @@ def plot(
     run_id: str | None = None,
 ):
     """Save a figure from completed runs."""
-    from .plots import convergence_plot, load_runs, runtime_plot, scaling_plot
+    from .plots import (
+        convergence_plot,
+        load_runs,
+        runtime_plot,
+        scaling_plot,
+        workflow_plot,
+    )
 
     try:
-        runs = load_runs(load_config(config).runs)
+        root = load_config(config).runs
+        if figure is Figure.workflow:
+            if run_id is None:
+                raise ValueError("Workflow requires --run-id")
+            image = workflow_plot(read_profile(raw_profile(root, run_id)))
+            destination = output or Path("workflow.png")
+            image.savefig(destination, dpi=180)
+            typer.echo(destination)
+            return
+        runs = load_runs(root)
         if run_id is not None and figure is not Figure.runtime:
-            raise ValueError("--run-id applies to the runtime figure")
+            raise ValueError("--run-id applies to runtime and workflow figures")
         match figure:
             case Figure.convergence:
                 image = convergence_plot(runs)
@@ -145,6 +173,26 @@ def plot(
         destination = output or Path(f"{figure.value}.png")
         image.savefig(destination, dpi=180)
         typer.echo(destination)
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
+def inspect(run_id: str, config: Path = Path("bench.toml")):
+    """Print measured scopes, interaction counts, and captured objects."""
+    try:
+        rows = read_profile(raw_profile(load_config(config).runs, run_id))
+        table = call_table(rows)
+        typer.echo(
+            table[["path", "lane", "elapsed_ms", "self_lane_ms"]].to_string(index=False)
+        )
+        counts = interaction_counts(rows)
+        if counts:
+            typer.echo(counts)
+        for row in rows:
+            if row["kind"] in {"array", "routine"}:
+                typer.echo(row)
     except (OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
