@@ -1464,7 +1464,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
             {
                 Vector3d Force, Moment;
                 if(m_pPlPolar->isTriangleMethod())
-                    pFuse->computeAero(m_pP3A->m_Panel3, Cp3Vtx, m_pPlPolar, alpha, PlaneCP, Force, Moment);
+                    FL5_TIMED("fuselage_pressure_forces", pFuse->computeAero(m_pP3A->m_Panel3, Cp3Vtx, m_pPlPolar, alpha, PlaneCP, Force, Moment));
                 else if(m_pPlPolar->isQuadMethod())
                     pFuse->computeAero(m_pP4A->m_Panel4, cp4,    m_pPlPolar, alpha, PlaneCP, Force, Moment);
 
@@ -1515,7 +1515,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
 
         AeroForces AF;
         if(m_pPlPolar && Cp3Vtx)
-            computeInviscidAero(m_pP3A->m_Panel3, Cp3Vtx, m_pPlPolar, alpha, AF);
+            FL5_TIMED("integrate_inviscid_forces", computeInviscidAero(m_pP3A->m_Panel3, Cp3Vtx, m_pPlPolar, alpha, AF));
         m_AF.addFsum(AF.Fsum());
         Mi = AF.Mi();
     }
@@ -1545,7 +1545,7 @@ PlaneOpp* PlaneTask::computePlane(double ctrl, double alpha, double beta, double
 
         if(m_pPlPolar->isTriangleMethod())
         {
-            pPOpp = createPlaneOpp(ctrl, alpha, beta, phi, QInf, mass, CoG, Cp3Vtx, mu3, sigma3);
+            FL5_TIMED("create_operating_point", pPOpp = createPlaneOpp(ctrl, alpha, beta, phi, QInf, mass, CoG, Cp3Vtx, mu3, sigma3));
         }
         else if (m_pPlPolar->isQuadMethod())
         {
