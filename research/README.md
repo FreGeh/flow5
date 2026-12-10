@@ -82,3 +82,17 @@ uv run bench sweep sphere --panels 80 --panels 320 --method linear --instrument 
 A single run prints a compact report to stderr and its run directory to stdout, so shell scripts can capture the directory. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. Baseline runs display the timings available from the native flow5 log.
 
 Process wall time includes startup, geometry preparation, solver execution, and export. Structured task wall time starts at `PlaneTask::run`. Stage timers use monotonic elapsed time around the actual work. The LU timer measures the factorization call, while pre-LU array statistics and CSV export appear as **Matrix observation**. Stage times are inclusive. Worker blocks can run concurrently and their times are already inside the assembly stage. Existing profiles preserve the timing boundaries used when they were recorded.
+
+## Guided menu
+
+From the `research/` directory, open the menu in an interactive terminal:
+
+```bash
+uv run bench
+```
+
+**Quick start** runs the smallest sphere with stage timings. **Configure a sphere run** displays the available meshes, methods, measurement modes and trace targets, then prompts for speed, angle and threads. Press Enter to accept a default. **Compare panel formulations** runs a small timing sweep. **Browse results** lists recent runs from both builds and opens the selected run's terminal report. **Run the compiled-out performance baseline** uses the clean build.
+
+Use `uv run bench menu` to open the menu explicitly. Existing commands remain available for repeatable scripts. A non-interactive bare invocation prints help.
+
+The detailed scope tree includes native project load and geometry preparation, solver initialization, assembly worker blocks, TriLinear nodal reconstruction, operating-point calculations, and pressure/STL export. The console summary shows the main stages. Use `bench inspect --details` or the menu's detailed view for the full tree. Each stage is measured once per invocation or worker block. Inner interactions and quadrature points use the existing optional counters, so timing does not put a clock in each numerical kernel call.

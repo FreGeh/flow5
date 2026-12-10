@@ -1,5 +1,6 @@
 """Command-line entry points for simulations and stored results."""
 
+import sys
 from enum import Enum
 from itertools import product
 from pathlib import Path
@@ -17,7 +18,31 @@ from .profile import (
     read_profile,
 )
 
-app = typer.Typer(no_args_is_help=True)
+app = typer.Typer(invoke_without_command=True, no_args_is_help=False)
+
+
+@app.callback()
+def main(context: typer.Context):
+    """Run and inspect reproducible flow5 sphere experiments."""
+    if context.invoked_subcommand is None:
+        if sys.stdin.isatty():
+            menu()
+        else:
+            typer.echo(context.get_help())
+
+
+@app.command()
+def menu(config: Path = Path("bench.toml")):
+    """Open the guided sphere benchmark menu."""
+    from .menu import open_menu
+
+    try:
+        open_menu(config)
+    except typer.Abort:
+        typer.echo("\nMenu closed")
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
 
 
 class Benchmark(str, Enum):
@@ -117,15 +142,19 @@ def sweep(
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
     failed = False
+    completed = []
     for spec in specs:
         for _ in range(repeat):
             try:
-                typer.echo(run_case(settings, spec, instrument=instrument))
+                directory = run_case(settings, spec, instrument=instrument)
+                completed.append(directory)
+                typer.echo(directory)
             except (OSError, ValueError, RuntimeError) as error:
                 typer.echo(str(error), err=True)
                 failed = True
     if failed:
         raise typer.Exit(1)
+    return completed
 
 
 @app.command()

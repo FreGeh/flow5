@@ -58,7 +58,19 @@ def test_sphere_modes(tmp_path: Path):
         run = run_case(config, spec, instrument=mode, capture=capture)
         assert (run / "results/sphere.csv").read_bytes() == pressure
         rows = read_profile(run / "raw/profile.jsonl", mode)
-        assert len(call_table(rows).query("name == 'plane_task'")) == 1
+        calls = call_table(rows)
+        task = calls.query("name == 'plane_task'").iloc[0]
+        driver = calls.query("name == 'sphere_driver'").iloc[0]
+        assert task["parent"] == driver["id"]
+        assert {
+            "load_project",
+            "prepare_plane",
+            "rhs_block",
+            "matrix_block",
+            "reconstruct_node_velocities",
+            "export_pressure",
+            "export_mesh",
+        } <= set(calls["name"])
         counts = interaction_counts(rows)
         if mode == "timing":
             assert not counts

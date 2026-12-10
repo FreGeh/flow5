@@ -9,6 +9,14 @@ import pandas as pd
 
 from .profile import interaction_counts, read_profile
 
+DRIVER_STAGES = {
+    "load_project": "Load sphere project",
+    "prepare_plane": "Prepare plane geometry",
+    "configure_analysis": "Configure analysis",
+    "export_pressure": "Export pressure results",
+    "export_mesh": "Export STL mesh",
+}
+
 PROFILE_STAGES = {
     "initialize_task": "Task initialization",
     "connect_tri_mesh": "  Mesh connectivity",
@@ -80,26 +88,33 @@ def _profile_timing(rows: list[dict]) -> list[str]:
     for row in scopes:
         stages[row["name"]].append(row["elapsed_ns"])
     task_seconds = sum(stages["plane_task"]) / 1e9 if "plane_task" in stages else None
-    lines = [
-        "",
-        "Structured solver timing",
-        f"Task wall time  {duration(task_seconds)}",
-    ]
-    # Preserve the measured stage order and summarize repeats of a stage on the task thread.
-    for name in stages:
-        if name in PROFILE_STAGES:
-            times = stages[name]
-            repeat = f" ({len(times)} calls)" if len(times) > 1 else ""
+    lines = ["", "Structured elapsed times"]
+
+    def show_stages(labels: dict[str, str]) -> None:
+        for name, times in stages.items():
+            if name in labels:
+                repeat = f" ({len(times)} calls)" if len(times) > 1 else ""
+                lines.append(
+                    f"  {labels[name]:29} {duration(sum(times) / 1e9):>14}{repeat}"
+                )
+
+    if driver := stages.get("sphere_driver"):
+        lines.append(f"Native driver wall time  {duration(sum(driver) / 1e9)}")
+        show_stages(DRIVER_STAGES)
+    lines.append(f"Solver task wall time    {duration(task_seconds)}")
+    show_stages(PROFILE_STAGES)
+    for key, label in (
+        ("rhs_block", "RHS"),
+        ("matrix_block", "Matrix"),
+        ("wake_block", "Wake"),
+    ):
+        if workers := stages.get(key):
             lines.append(
-                f"  {PROFILE_STAGES[name]:29} {duration(sum(times) / 1e9):>14}{repeat}"
+                f"  {label + ' worker blocks':29} {len(workers)}"
+                f" · slowest {duration(max(workers) / 1e9)}"
             )
-    if workers := stages.get("matrix_block"):
-        lines.append(
-            f"  Matrix worker blocks          {len(workers)}"
-            f" · slowest {duration(max(workers) / 1e9)}"
-        )
     lines.append(
-        "Stage timings are inclusive. Worker elapsed time is already inside assembly."
+        "Stage timings are inclusive. Worker elapsed time is already inside its parent stage."
     )
     return lines
 
