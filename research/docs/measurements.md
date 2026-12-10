@@ -25,4 +25,4 @@ OPENBLAS_NUM_THREADS=1 uv run python benchmarks/measure_modes.py --repeat 5
 FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
 ```
 
-The overhead script saves run IDs and individual wall times in an ignored result CSV. The source walk and native log in [workflow.md](workflow.md) describe what the timings cover. GDB process tracing and perf hardware events were unavailable in the verification sandbox. No hardware counters are reported.
+The overhead script saves run IDs and individual wall times in an ignored result CSV. The source walk and native log in [workflow.md](workflow.md) describe what the timings cover. GDB confirmed the TriLinear matrix worker call chain in an 80-panel sphere run. Linux perf events were still denied by the host. No hardware counters are reported.

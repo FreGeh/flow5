@@ -45,7 +45,7 @@ uv run pytest
 FLOW5_INTEGRATION=1 uv run pytest
 ```
 
-Use the notebook for analysis across runs. Its run table lists the pressure errors, wall time, matrix size, and matrix memory for each completed case. The detailed pressure and stage figures default to the finest available zero-alpha linear case. Set `run_id` in the first code cell to inspect a different run. For a standalone stage figure, use `bench plot runtime --run-id RUN_ID`.
+Use the notebook for analysis across `runs/` and `runs-baseline/`. Its run table lists the pressure errors, wall time, matrix size, and matrix memory for each completed case. The detailed pressure and stage figures default to the finest available zero-alpha linear case. Set `run_id` in the first code cell to inspect a different run. For a standalone stage figure, use `bench plot runtime --run-id RUN_ID`.
 
 
 ## Investigate solver work
@@ -61,7 +61,7 @@ uv run --group analysis jupyter lab notebooks/workflow.ipynb
 FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
 ```
 
-Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. In the profile build, `off` retains native logging, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds one explicitly selected full CSV capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
+Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. Pass `--config bench-baseline.toml` to plot the compiled-out baseline runs on their own. In the profile build, `off` retains native logging, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds one explicitly selected full CSV capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
 
 The profile is versioned JSONL under `raw/profile.jsonl`. Elapsed scope times use a monotonic clock. Same-lane self time subtracts nested same-lane scopes. Parent elapsed time already includes waiting for workers. Adding worker elapsed times gives accumulated worker duration, never sequential elapsed time or CPU time. The instrumented timings include observer overhead.
 

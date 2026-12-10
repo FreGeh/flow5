@@ -9,18 +9,27 @@ import pandas as pd
 import pyvista as pv
 
 
-def load_runs(root: Path) -> pd.DataFrame:
+def load_runs(
+    root: Path, *additional_roots: Path, include_instrumented: bool = False
+) -> pd.DataFrame:
     rows = []
-    for path in sorted(root.glob("*/manifest.json")):
+    manifests = {
+        path
+        for folder in (root, *additional_roots)
+        for path in folder.glob("*/manifest.json")
+    }
+    for path in sorted(manifests, key=lambda manifest: manifest.parent.name):
         manifest = json.loads(path.read_text())
         if manifest["status"] != "succeeded":
             continue
-        if manifest.get("instrumentation", {}).get("mode", "off") != "off":
+        mode = manifest.get("instrumentation", {}).get("mode", "off")
+        if mode != "off" and not include_instrumented:
             continue
         run = path.parent
         metrics = json.loads((run / "results/metrics.json").read_text())
         env = manifest["environment"]
         host = manifest["host"]
+        build = manifest.get("solver_build", {})
         row = dict(
             manifest["spec"],
             **metrics,
@@ -38,6 +47,11 @@ def load_runs(root: Path) -> pd.DataFrame:
             ),
             precision=manifest.get("precision", "double"),
             solver=manifest.get("flow5_log_header", "unknown"),
+            instrument=mode,
+            build_mode=build.get("mode", "unknown"),
+            solver_binary=build.get("libraries", {}).get(
+                "libflow5-lib.so.1", "unknown"
+            ),
         )
         comparison = run / "results/sphere.csv"
         if comparison.exists():
@@ -48,7 +62,13 @@ def load_runs(root: Path) -> pd.DataFrame:
             row["max_error"] = float(pressure["error"].abs().max())
         rows.append(row)
     if not rows:
-        raise ValueError(f"No completed runs in {root}")
+        kind = (
+            "completed runs"
+            if include_instrumented
+            else "completed runs with instrumentation off"
+        )
+        folders = ", ".join(str(folder) for folder in (root, *additional_roots))
+        raise ValueError(f"No {kind} in {folders}")
     return pd.DataFrame(rows)
 
 
@@ -197,6 +217,9 @@ def runtime_plot(stages: list[dict], title: str = "Reported solver stages"):
 
 
 def scaling_plot(runs: pd.DataFrame):
+    runs = runs[runs["instrument"] == "off"]
+    if runs.empty:
+        raise ValueError("Scaling requires completed runs with instrumentation off")
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.8), layout="constrained")
     keys = [
         "method",
@@ -208,6 +231,8 @@ def scaling_plot(runs: pd.DataFrame):
         "blas_threads",
         "precision",
         "solver",
+        "build_mode",
+        "solver_binary",
     ]
     # Each performance series keeps its original solver and thread provenance.
     for _, group in runs.groupby(keys):
@@ -220,6 +245,8 @@ def scaling_plot(runs: pd.DataFrame):
                 label += f" · {case[field]}"
         if runs["blas_threads"].nunique() > 1 and any(case["blas_threads"][1:]):
             label += f" · MKL {case['blas_threads'][1]} / OMP {case['blas_threads'][2]}"
+        if runs["solver_binary"].nunique() > 1:
+            label += f" · {case['build_mode']} {case['solver_binary'][:7]}"
         label += " · version unrecorded" if case["solver"] == "unknown" else ""
         for axis, column in zip(
             axes, ("wall_seconds", "influence_matrix_memory_mib"), strict=True

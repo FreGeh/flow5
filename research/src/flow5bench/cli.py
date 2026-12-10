@@ -149,7 +149,7 @@ def plot(
             image.savefig(destination, dpi=180)
             typer.echo(destination)
             return
-        runs = load_runs(root)
+        runs = load_runs(root, include_instrumented=figure is not Figure.scaling)
         if run_id is not None and figure is not Figure.runtime:
             raise ValueError("--run-id applies to runtime and workflow figures")
         match figure:
@@ -166,7 +166,7 @@ def plot(
                 case = candidates.iloc[-1]
                 image = runtime_plot(
                     case["stages"],
-                    f"{case['method'].capitalize()} · {case['panels']:,} panels · {case['alpha']:g}°",
+                    f"{case['method'].capitalize()} · {case['panels']:,} panels · {case['alpha']:g}° · {case['instrument']}",
                 )
             case Figure.scaling:
                 image = scaling_plot(runs)
