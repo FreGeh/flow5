@@ -1,0 +1,33 @@
+[flow5]
+executable = "../build/flow5-app/flow5"
+sphere_driver = "native/sphere-native"
+library_dirs = ["../build/XFoil-lib", "../build/flow5-lib", "../build/flow5-io-lib"]
+timeout_seconds = 600
+
+[paths]
+runs = "runs"
+
+[sphere.meshes."80"]
+project = "benchmarks/sphere.fl5"
+name = "Sphere fuse 0080"
+family = "sphere-fuse"
+center = [0.0, 0.0, 0.0]
+
+[sphere.meshes."320"]
+project = "benchmarks/sphere.fl5"
+name = "Sphere fuse 0320"
+family = "sphere-fuse"
+center = [0.0, 0.0, 0.0]
+
+[sphere.meshes."1280"]
+project = "benchmarks/sphere.fl5"
+name = "Sphere fuse 1280"
+family = "sphere-fuse"
+center = [0.0, 0.0, 0.0]
+
+[sphere.meshes."5120"]
+project = "benchmarks/sphere.fl5"
+name = "Sphere fuse 5120"
+family = "sphere-fuse"
+center = [0.0, 0.0, 0.0]
+

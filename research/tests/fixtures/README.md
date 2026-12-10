@@ -1,0 +1,1 @@
+Both fixtures come from a fresh native run of `Sphere fuse 0080` in the sibling `geometries/sphere.fl5` project, with triangular linear panels, 20 m/s, zero alpha and beta, and one flow5 and OpenBLAS thread. The log is complete. The text fixture retains the opening lines of the pressure export.

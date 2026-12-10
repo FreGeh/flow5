@@ -1,0 +1,59 @@
+Initializing task
+
+Sphere fuse 0080
+benchmark
+
+Checking plane and polar data
+   ...done
+
+benchmark
+Type 1 - Fixed speed polar
+
+ρ =     1.225 kg/m³
+ν =   1.5e-05 m²/s
+
+RFF         = 10
+Core radius = 1e-06 m
+
+Using 1 threads
+
+Linear system calculations in floating point double precision
+
+Using S. Nintcheu-Fata's method for off-plane integrals
+
+Initializing the triangle analysis
+Checking element sizes
+   ...done
+
+Setting flap positions
+
+Connecting triangular panels...   done in 0.000 s
+Counted 80 elements
+Matrix size = 240
+
+Memory footprint of the influence matrices = 0.44 MB
+
+Allocating result arrays
+
+Solving the problem... 
+
+   Making the unit RHS vectors...       done in 0.004 s
+   Making the influence matrix...       done in 0.015 s
+   Adding the wake's contribution...    done in 0.000 s
+   LAPACK - LU factorization...         done in 0.000 s
+   Back-substituting RHS...             done in 0.000 s
+   Making unit panel velocities...      done
+
+   Calculating 1 operating point
+     α=0°, β=0°, φ=0°, V∞=20 m/s
+       Creating source strengths...
+       Calculating doublet strengths...
+       Calculating far field forces...
+       Calculating on-body pressure coefficients...
+       Calculating plane
+             ...done.
+          Skipping derivatives and eigenthings
+          Done operating point
+
+
+Done plane task.
