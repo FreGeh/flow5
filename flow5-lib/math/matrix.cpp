@@ -36,8 +36,16 @@
 #elif defined INTEL_MKL
     #include <mkl.h>
 #elif defined OPENBLAS
-    #include <openblas/lapack.h>
-    #include <openblas/cblas.h>
+    #if __has_include(<openblas/lapack.h>)
+        #include <openblas/lapack.h>
+    #else
+        #include <lapack.h>
+    #endif
+    #if __has_include(<openblas/cblas.h>)
+        #include <openblas/cblas.h>
+    #else
+        #include <cblas.h>
+    #endif
 #endif
 
 

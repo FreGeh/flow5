@@ -59,8 +59,10 @@ linux-g++ {
     LIBS += -L/usr/lib64/            #fedora install location
 
 
-    #prevent sfinae warnings in the Qt libs
-    QMAKE_CXXFLAGS += -Wsfinae-incomplete=0
+    # Suppress Qt SFINAE warnings when the compiler supports this flag.
+    system($$QMAKE_CXX -Wsfinae-incomplete=0 -x c++ -fsyntax-only /dev/null >/dev/null 2>&1) {
+        QMAKE_CXXFLAGS += -Wsfinae-incomplete=0
+    }
 
 
 }

@@ -78,9 +78,11 @@ linux-g++ {
         #   openblas:  single-threaded library
         #   openblaso: built with USE_OPENMP=1
         #   openblasp: multi-threading without OMP
-#        LIBS += -lopenblas
-#        LIBS += -lopenblaso
-        LIBS += -lopenblasp
+        exists(/usr/lib64/libopenblasp.so) {
+            LIBS += -lopenblasp
+        } else {
+            LIBS += -lopenblas
+        }
     }
 
 
