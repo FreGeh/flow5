@@ -47,10 +47,10 @@ int main(int argc, char **argv)
             throw std::runtime_error("Sphere plane missing from project");
 
         FL5_TIMED("prepare_plane", plane->makePlane(true, false, true));
-        PlaneTask task;
+        PlanePolar *polar;
         {
             FL5_SCOPE("configure_analysis");
-            auto *polar = new PlanePolar;
+            polar = new PlanePolar;
             polar->setName("benchmark");
             polar->setPlaneName(plane->name());
             polar->setType(xfl::T1POLAR);
@@ -67,6 +67,10 @@ int main(int argc, char **argv)
 
             PanelAnalysis::setMaxThreadCount(std::stoi(argv[6]));
             PanelAnalysis::setDoublePrecision(true);
+        }
+        PlaneTask task;
+        {
+            FL5_SCOPE("configure_task");
             task.outputToStdIO(true);
             task.setKeepOpps(true);
             task.setObjects(plane, polar);
