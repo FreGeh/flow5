@@ -1,0 +1,7 @@
+#pragma once
+
+class PlaneXfl;
+
+namespace flow5_research {
+PlaneXfl *build_rectangular_wing(int target_triangles);
+}

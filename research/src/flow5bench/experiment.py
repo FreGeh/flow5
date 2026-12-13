@@ -12,6 +12,7 @@ from .config import (
     MeshPolicyKind,
     Source,
     SphereGeometry,
+    WingGeometry,
     default_sizing_mode,
     load_config,
 )
@@ -19,6 +20,7 @@ from .config import (
 
 class Benchmark(str, Enum):
     sphere = "sphere"
+    wing = "wing"
 
 
 class PanelMethod(str, Enum):
@@ -70,6 +72,7 @@ def resolve_case_spec(
     settings: Config,
     *,
     count: int,
+    benchmark: Benchmark = Benchmark.sphere,
     source: SphereSource,
     radius: float,
     center: tuple[float, float, float],
@@ -79,6 +82,25 @@ def resolve_case_spec(
     alpha: float,
     threads: int,
 ) -> CaseSpec:
+    analysis = AnalysisConfig(
+        method="linear" if method is PanelMethod.linear else "uniform",
+        speed=speed,
+        alpha=alpha,
+        threads=threads,
+    )
+    if benchmark is Benchmark.wing:
+        if (
+            source is SphereSource.fixture
+            or mesh_policy is not None
+            or (radius != 1.0 or center != (0.0, 0.0, 0.0))
+        ):
+            raise ValueError(
+                "Wing uses a fixed generated geometry and structured mesh policy"
+            )
+        return CaseSpec(
+            WingGeometry(), MeshPolicy("structured", count, "approximate"), analysis
+        )
+
     policy_name: MeshPolicyKind | None = (
         mesh_policy.value if mesh_policy is not None else None  # type: ignore[assignment]
     )
@@ -109,12 +131,7 @@ def resolve_case_spec(
             target_triangles=count,
             sizing_mode=default_sizing_mode(resolved_policy),
         ),
-        AnalysisConfig(
-            method="linear" if method is PanelMethod.linear else "uniform",
-            speed=speed,
-            alpha=alpha,
-            threads=threads,
-        ),
+        analysis,
     )
 
 
@@ -122,6 +139,7 @@ def resolve_sweep_specs(
     settings: Config,
     *,
     counts: list[int],
+    benchmark: Benchmark = Benchmark.sphere,
     source: SphereSource,
     radius: float,
     center: tuple[float, float, float],
@@ -135,6 +153,7 @@ def resolve_sweep_specs(
         resolve_case_spec(
             settings,
             count=count,
+            benchmark=benchmark,
             source=source,
             radius=radius,
             center=center,

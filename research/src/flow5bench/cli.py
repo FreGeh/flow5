@@ -121,6 +121,7 @@ def run(
         spec = resolve_case_spec(
             settings,
             count=count,
+            benchmark=benchmark,
             source=source,
             radius=radius,
             center=parse_center(center),
@@ -176,7 +177,7 @@ def sweep(
     solver_log: bool = False,
     blas_threads: int | None = None,
 ):
-    """Run a Cartesian product of sphere cases sequentially."""
+    """Run a Cartesian product of benchmark cases sequentially."""
     from .runner import run_case
 
     try:
@@ -185,7 +186,10 @@ def sweep(
             raise ValueError("Use bench run with --capture for an explicit trace")
         if panels and target_triangles:
             raise ValueError("Pass either --panels or --target-triangles in a sweep")
-        counts = target_triangles or panels or sorted(settings.meshes)
+        default_counts = (
+            sorted(settings.meshes) if benchmark is Benchmark.sphere else [128, 512]
+        )
+        counts = target_triangles or panels or default_counts
         if repeat < 1 or not counts:
             raise ValueError(
                 "Sweep requires a positive repeat count and target triangle counts"
@@ -193,6 +197,7 @@ def sweep(
         specs = resolve_sweep_specs(
             settings,
             counts=counts,
+            benchmark=benchmark,
             source=source,
             radius=radius,
             center=parse_center(center),
@@ -260,7 +265,11 @@ def plot(
             image.savefig(destination, dpi=180)
             typer.echo(destination)
             return
-        runs = load_runs(root, include_instrumented=figure is not Figure.scaling)
+        runs = load_runs(
+            root,
+            include_instrumented=figure is not Figure.scaling,
+            benchmark=None if figure is Figure.runtime else "sphere",
+        )
         if run_id is not None and figure is not Figure.runtime:
             raise ValueError("--run-id applies to runtime and workflow figures")
         match figure:

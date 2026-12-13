@@ -1,6 +1,6 @@
-# flow5 sphere benchmarks
+# flow5 research benchmarks
 
-This directory contains a sphere benchmark and computational profiling tools for the enclosing flow5 checkout. The adapter loads the original sphere project or generates a sphere and calls flow5's native solver and exporters.
+This directory contains two benchmarks for the enclosing flow5 checkout, a sphere and a rectangular wing. Both use the same native simulation, subprocess runner and profiling controls. The adapter loads the original sphere project or generates a sphere and calls flow5's native solver and exporters.
 
 ## Setup
 
@@ -15,7 +15,7 @@ bash native/build-solver.sh baseline
 
 The two builds live in separate ignored directories. The profile build supports all modes, while the baseline compiles the instrumentation calls out. The runner verifies the recorded source trees, adapter hash and actual linked library identities before starting a project-backed simulation. Build again after changing solver or adapter source. The build script recompiles library objects before sealing them, including after edits with preserved file timestamps. Existing runs remain readable. Builds made before seal schema 3 need a rebuild. Paths and library directories are resolved relative to `bench.toml` or `bench-baseline.toml`.
 
-The stock XML runner requires explicit plane definitions and the plane XML writer omits STL fuselages. The sphere adapter instead loads the bundled project through the public flow5 API. Rectangular-wing benchmarking remains future work.
+The stock XML runner requires explicit plane definitions and the plane XML writer omits STL fuselages. The sphere adapter instead loads the bundled project through the public flow5 API. The wing is built with the upstream wing and section API.
 
 ## Run and inspect
 
@@ -43,6 +43,18 @@ Speed is in m/s, alpha in degrees, and threads is the flow5 thread limit. Beta i
 Each run writes a manifest, resolved inputs, the original calculation log and native exports, plus CSV and JSON results. Failures retain their directory and diagnostic output. `manifest.json` records `geometry`, `mesh_policy`, `requested_triangles`, `actual_triangles`, a deterministic SHA-256 `mesh_hash` over the solver's `TriMesh` vertices, `solver_seconds`, and `wall_seconds`. Matrix memory is the reported influence-matrix allocation in MiB. Stage durations retain printed zeroes and use null for recognized stages with no reported duration.
 
 The triangle text export labels its centroid as a control point. For linear Cp the reference averages analytical pressure over the three matched vertices. For uniform Cp the solver applies one panel velocity to all three slots and the comparison uses the panel centroid. The PyVista figure attaches error to the matching STL cells. A native run fails validation when exported mesh data cannot be associated uniquely. The original outputs and manifest remain available.
+
+## Rectangular wing
+
+```bash
+uv run bench run wing --panels 128 --method linear --alpha 5 --instrument timing
+uv run bench sweep wing --panels 128 --panels 288 --panels 512 \
+  --method linear --method uniform --alpha 0 --alpha -5 --alpha 5 --baseline
+```
+
+The wing is a thin, unswept 6 m × 1 m rectangular planform with a symmetric NACA 0012 section, zero twist and zero dihedral. It uses inviscid analysis, the solver's panel wake, and projected-area force normalization. The structured mesh uses two triangles per cell and twice as many spanwise cells per half-wing as chordwise cells. The driver rounds the requested triangle count to the nearest supported chordwise resolution and reports the actual triangle count. The wing takes the same solver, thread, logging and profiling flags as the sphere.
+
+Both cases retain the same raw pressure and STL exports, `results/panels.csv` and timing/provenance fields. The sphere writes `results/sphere.csv` for the analytical pressure comparison. The wing writes `results/wing.json` with lift, induced drag and verified planform dimensions. Manifest schema 2 adds the new benchmark variant and native aerodynamic coefficients. Existing schema 1 sphere runs remain readable. [Wing verification results](docs/measurements.md#p1-shared-driver-and-wing)
 
 ## Checks
 

@@ -64,6 +64,25 @@ Within each size, all 20 runs had the same solver mesh hash and byte-identical a
 | 320 | 0.016782 | 0.030688 |
 | 1,280 | 0.006071 | 0.016120 |
 
+## P1 shared driver and wing
+
+The shared driver matched the P0 mesh hash and pressure comparison CSV byte for byte for both 320-panel fixtures, the 214-panel translated Gmsh TriLinear sphere, and the 320-panel generated icosahedral TriUniform sphere. These checks cover native export precision.
+
+In a post-extraction spot check, the median solver time over three quiet, one-thread compiled-out sphere runs was 0.3204 s at 320 panels and 3.9954 s at 1,280 panels. The corresponding P0 medians over five runs were 0.3194 s and 4.0364 s. Process medians were 0.7717 s and 4.4662 s in P1, compared with 0.7600 s and 4.4993 s in P0. These measurements came from separate sessions on the same host.
+
+The following wing runs used the compiled-out build, one assembly worker, one BLAS thread, and 20 m/s. All cases used the same thin planform and inviscid wake model used by the wing CLI.
+
+| Method | Triangles | CL at 0° | CL at −5° | CL at +5° | CDi at +5° |
+|---|---:|---:|---:|---:|---:|
+| TriLinear | 128 | −0.00002088 | −0.381497 | 0.381455 | 0.00715843 |
+| TriLinear | 288 | −0.00001196 | −0.375468 | 0.375444 | 0.00715028 |
+| TriLinear | 512 | −0.00001040 | −0.372897 | 0.372876 | 0.00716761 |
+| TriUniform | 128 | −0.00002975 | −0.396066 | 0.396007 | 0.00810830 |
+| TriUniform | 288 | −0.00001513 | −0.388679 | 0.388649 | 0.00797152 |
+| TriUniform | 512 | −0.00001268 | −0.384602 | 0.384576 | 0.00788132 |
+
+At each resolution and for both methods, the magnitude of zero-angle lift and the sum of the ±5° lift coefficients were below 0.0001. Induced drag at ±5° agreed within 0.1% and remained positive. The 288-to-512-panel lift change at +5° was smaller than the 128-to-288-panel change for both methods. This checks symmetry and refinement consistency for the selected wing. An independent coefficient reference and an asymptotic convergence rate remain unestablished.
+
 ## Historical measurements
 
 The observations below predate P0. The historical process times used timeout polling and the instrumented runs enabled diagnostic logging.

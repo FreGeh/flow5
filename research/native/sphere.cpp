@@ -1,5 +1,4 @@
-// Run a fixture-backed or generated parametrized sphere using the public flow5 API.
-#include <chrono>
+// Run a single flow5 benchmark in an isolated process.
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -11,20 +10,17 @@
 
 #include <QCoreApplication>
 #include <QJsonDocument>
-#include <QJsonObject>
 #include "researchprofile.h"
 #include <gmsh.h>
 #include <api.h>
 #include <flow5-io.h>
 #include <fl5core.h>
 #include <objects3d.h>
-#include <panelanalysis.h>
-#include <planeopp.h>
-#include <planepolar.h>
-#include <planetask.h>
 #include <planexfl.h>
 
 #include "sphere_geometry.h"
+#include "simulation.h"
+#include "wing_geometry.h"
 
 namespace {
 
@@ -130,7 +126,12 @@ DriverOptions parse_args(int argc, char **argv)
         throw std::runtime_error("Expected positive finite speed and finite alpha");
     if (opts.threads < 1)
         throw std::runtime_error("Thread limit must be positive");
-    if (opts.source == "fixture") {
+    if (opts.geometry == "wing") {
+        if (opts.source != "generated" || opts.mesh_policy != "structured" || opts.target_triangles < 32)
+            throw std::runtime_error("Wing requires generated structured meshing and at least 32 target triangles");
+    } else if (opts.source == "fixture") {
+        if (opts.geometry != "sphere")
+            throw std::runtime_error("Fixture geometry must be sphere");
         if (opts.project.empty() || opts.plane_name.empty())
             throw std::runtime_error("Fixture source requires --project and --plane");
     } else if (opts.source == "generated") {
@@ -148,49 +149,15 @@ DriverOptions parse_args(int argc, char **argv)
     return opts;
 }
 
-void write_driver_summary(
-    const std::filesystem::path &path,
-    double solver_seconds,
-    int actual_triangles,
-    int matrix_size,
-    double matrix_memory_mib,
-    const std::string &mesh_hash,
-    bool quiet_solver,
-    double pressure_export_seconds,
-    double mesh_export_seconds,
-    const PanelAnalysis &analysis,
-    const PlanePolar &polar)
-{
-    std::ofstream out(path);
-    const int lu_limit = analysis.effectiveLUThreadLimit();
-    const QJsonObject numerical{
-        {"precision", PanelAnalysis::bDoublePrecision() ? "double" : "single"},
-        {"quadrature_order", Panel3::quadratureOrder()},
-        {"integral_method", Panel3::usingNintcheuFataMethod() ? "nintcheu-fata" : "alternate"},
-        {"far_field_panel_lengths", Panel3::RFF()},
-        {"boundary_condition", polar.bDirichlet() ? "dirichlet" : "neumann"},
-        {"thin_surfaces", polar.bThinSurfaces()},
-        {"viscous", polar.isViscous()},
-        {"vorton_wake", polar.bVortonWake()},
-        {"assembly_threads", analysis.assemblyThreadCount()},
-        {"lu_thread_limit", lu_limit > 0 ? QJsonValue(lu_limit) : QJsonValue(QJsonValue::Null)},
-    };
-    const QJsonObject summary{
-        {"solver_seconds", solver_seconds},
-        {"pressure_export_seconds", pressure_export_seconds},
-        {"mesh_export_seconds", mesh_export_seconds},
-        {"actual_triangles", actual_triangles},
-        {"matrix_size", matrix_size},
-        {"influence_matrix_memory_mib", matrix_memory_mib},
-        {"mesh_hash", QString::fromStdString(mesh_hash)},
-        {"quiet_solver", quiet_solver},
-        {"numerical_settings", numerical},
-    };
-    out << QJsonDocument(summary).toJson().toStdString();
-    out.close();
-    if (!out)
-        throw std::runtime_error("Could not write driver_summary.json");
-}
+// Flow5's registries own inserted planes, foils, polars and operating points.
+struct FlowSession {
+    FlowSession() { gmsh::initialize(); }
+    ~FlowSession()
+    {
+        globals::deleteObjects();
+        gmsh::finalize();
+    }
+};
 
 } // namespace
 
@@ -199,10 +166,13 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     try {
         const DriverOptions opts = parse_args(argc, argv);
-        FL5_SCOPE("sphere_driver");
-        FL5_TIMED("initialize_gmsh",
-            gmsh::initialize();
-            gmsh::option::setNumber("General.Terminal", 0));
+        FL5_SCOPE(opts.geometry == "wing" ? "wing_driver" : "sphere_driver");
+        // Preserve the initialization scope across both geometries.
+        const auto session = [&] {
+            FL5_SCOPE("initialize_gmsh");
+            return FlowSession{};
+        }();
+        gmsh::option::setNumber("General.Terminal", 0);
         std::cout << fl5::versionName(true) << std::endl;
 
         PlaneXfl *plane = nullptr;
@@ -221,100 +191,25 @@ int main(int argc, char **argv)
             }
             if (!plane)
                 throw std::runtime_error("Sphere plane missing from project");
+        } else if (opts.geometry == "wing") {
+            FL5_TIMED("generate_geometry",
+                plane = flow5_research::build_rectangular_wing(opts.target_triangles));
         } else {
             FL5_TIMED("generate_geometry",
                 plane = flow5_research::build_generated_sphere_plane(
                     opts.mesh_policy, opts.radius, opts.center, opts.target_triangles));
         }
 
-        FL5_TIMED("prepare_plane", plane->makePlane(true, false, true));
-        const std::string mesh_hash = flow5_research::compute_trimesh_hash(plane->triMesh());
-        const int actual_triangles = plane->triMesh().nPanels();
-
-        PlanePolar *polar = nullptr;
-        {
-            FL5_SCOPE("configure_analysis");
-            polar = new PlanePolar;
-            polar->setName("benchmark");
-            polar->setPlaneName(plane->name());
-            polar->setType(xfl::T1POLAR);
-            polar->setAnalysisMethod(opts.method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM);
-            polar->setThinSurfaces(false);
-            polar->setViscous(false);
-            polar->setVortonWake(false);
-            polar->setVelocity(opts.speed);
-            polar->setBetaSpec(0);
-            Objects3d::insertPlanePolar(polar);
-
-            PanelAnalysis::setMaxThreadCount(opts.threads);
-            PanelAnalysis::setDoublePrecision(true);
-            if (!PanelAnalysis::setOpenBLASThreadOverride(opts.blas_threads))
-                throw std::runtime_error("--blas-threads requires an OpenBLAS build");
-        }
-        PlaneTask task;
-        {
-            FL5_SCOPE("configure_task");
-            task.outputToStdIO(!opts.quiet);
-            task.setQuietDiagnostics(opts.quiet);
-            task.setKeepOpps(true);
-            task.setObjects(plane, polar);
-            task.setComputeDerivatives(false);
-            task.setOppList({opts.alpha});
-        }
-
-        const auto solver_start = std::chrono::steady_clock::now();
-        task.run();
-        const auto solver_end = std::chrono::steady_clock::now();
-        const double solver_seconds = std::chrono::duration<double>(solver_end - solver_start).count();
-
-        if (task.planeOppList().size() != 1)
-            throw std::runtime_error("Expected one fresh operating point");
-
-        const auto *analysis = task.panelAnalysis();
-        if (!analysis)
-            throw std::runtime_error("Expected a panel analysis");
-        const int matrix_size = analysis->matSize();
-        const double elem_bytes = PanelAnalysis::bDoublePrecision() ? 8.0 : 4.0;
-        const double matrix_memory_mib =
-            static_cast<double>(matrix_size) * static_cast<double>(matrix_size) * elem_bytes / 1048576.0;
-
-        const auto *opp = task.planeOppList().front();
-        std::filesystem::path output(opts.output);
-        using Clock = std::chrono::steady_clock;
-        const auto pressure_start = Clock::now();
-        std::string main_data, panel_data;
-        {
-            FL5_SCOPE("export_pressure");
-            opp->exportMainDataToString(plane, main_data, xfl::TXT, " ");
-            opp->exportPanel3DataToString(plane, polar, xfl::TXT, " ", panel_data);
-            std::ofstream pressure(output / "pressure.txt");
-            pressure << main_data << panel_data;
-            pressure.close();
-            if (!pressure)
-                throw std::runtime_error("Could not write pressure export");
-        }
-        const auto pressure_end = Clock::now();
-        auto stl = QString::fromStdString((output / "mesh.stl").string());
-        int mesh_result = 0;
-        const auto mesh_start = Clock::now();
-        FL5_TIMED("export_mesh", mesh_result = io::exportTriMeshToSTL(stl, 1.0, plane->triMesh()));
-        const auto mesh_end = Clock::now();
-        if (mesh_result < 0)
-            throw std::runtime_error("Could not write STL export");
-
-        write_driver_summary(
-            output / "driver_summary.json",
-            solver_seconds,
-            actual_triangles,
-            matrix_size,
-            matrix_memory_mib,
-            mesh_hash,
-            opts.quiet,
-            std::chrono::duration<double>(pressure_end - pressure_start).count(),
-            std::chrono::duration<double>(mesh_end - mesh_start).count(),
-            *analysis,
-            *polar
-        );
+        const auto method = opts.method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM;
+        const auto output = std::filesystem::path(opts.output);
+        const auto result = flow5_research::run_simulation(
+            *plane, opts.geometry == "wing", {method, opts.speed, opts.alpha},
+            {opts.threads, opts.blas_threads, opts.quiet}, output);
+        std::ofstream summary(output / "driver_summary.json");
+        summary << QJsonDocument(result).toJson().toStdString();
+        summary.close();
+        if (!summary)
+            throw std::runtime_error("Could not write driver_summary.json");
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

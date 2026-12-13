@@ -23,6 +23,7 @@ from .native import write_inputs
 from .parsing import parse_log, read_panel_cp
 from .profile import Capture, Mode, read_profile
 from .sphere import compare_sphere
+from .wing import validate_wing
 
 
 def write_json(path: Path, data: object) -> None:
@@ -98,7 +99,7 @@ def run_case(
         raise ValueError("Full matrix capture is limited to at most 80 triangles")
 
     mesh: Mesh | None = None
-    if case.geometry.source == "fixture":
+    if case.geometry.kind == "sphere" and case.geometry.source == "fixture":
         if case.mesh.target_triangles not in config.meshes:
             raise ValueError(
                 f"No native plane asset configured for {case.mesh.target_triangles} panels"
@@ -107,8 +108,8 @@ def run_case(
         family = mesh.family
         center = tuple(mesh.center)
     else:
-        family = f"sphere-{case.mesh.policy}"
-        center = case.geometry.center
+        family = f"{case.geometry.kind}-{case.mesh.policy}"
+        center = case.geometry.center if case.geometry.kind == "sphere" else None
 
     started = datetime.now(UTC)
     directory = config.runs / f"{started:%Y%m%dT%H%M%SZ}-{uuid4().hex[:12]}"
@@ -118,8 +119,8 @@ def run_case(
         folder.mkdir()
 
     manifest: dict[str, object] = {
-        "schema_version": 1,
-        "benchmark": "sphere",
+        "schema_version": 2,
+        "benchmark": case.geometry.kind,
         "spec": case.to_legacy_spec_dict(),
         "geometry": asdict(case.geometry),
         "mesh_policy": asdict(case.mesh),
@@ -129,7 +130,7 @@ def run_case(
         "requested_blas_threads": blas_threads,
         "instrumentation": {"mode": instrument, "capture": capture},
         "quiet_solver": quiet_solver,
-        "center": list(center),
+        "center": list(center) if center is not None else None,
         "status": "running",
         "started_utc": started.isoformat(),
         "host": {
@@ -160,7 +161,7 @@ def run_case(
             driver = config.sphere_driver
             if driver is None or not driver.is_file():
                 raise ValueError(
-                    "Build the project-backed sphere driver with bash native/build-solver.sh"
+                    "Build the native benchmark driver with bash native/build-solver.sh"
                 )
             if case.geometry.source == "fixture":
                 assert mesh is not None and mesh.project is not None
@@ -172,16 +173,6 @@ def run_case(
                     str(mesh.project),
                     "--plane",
                     mesh.name,
-                    "--method",
-                    case.analysis.method,
-                    "--speed",
-                    str(case.analysis.speed),
-                    "--alpha",
-                    str(case.analysis.alpha),
-                    "--threads",
-                    str(case.analysis.threads),
-                    "--output",
-                    str(raw),
                 ]
                 sources = [driver, mesh.project]
             else:
@@ -191,14 +182,23 @@ def run_case(
                     "generated",
                     "--geometry",
                     case.geometry.kind,
-                    "--radius",
-                    str(case.geometry.radius),
-                    "--center",
-                    ",".join(map(str, case.geometry.center)),
                     "--mesh-policy",
                     case.mesh.policy,
                     "--target-triangles",
                     str(case.mesh.target_triangles),
+                ]
+                if case.geometry.kind == "sphere":
+                    command.extend(
+                        [
+                            "--radius",
+                            str(case.geometry.radius),
+                            "--center",
+                            ",".join(map(str, case.geometry.center)),
+                        ]
+                    )
+                sources = [driver]
+            command.extend(
+                [
                     "--method",
                     case.analysis.method,
                     "--speed",
@@ -210,7 +210,7 @@ def run_case(
                     "--output",
                     str(raw),
                 ]
-                sources = [driver]
+            )
             if blas_threads is not None:
                 command.extend(["--blas-threads", str(blas_threads)])
             if quiet_solver:
@@ -279,9 +279,9 @@ def run_case(
             if instrument != "off" and solver_build["mode"] != "profile":
                 raise ValueError("Instrumentation requires a profiling-enabled build")
         elif blas_threads is not None:
-            raise ValueError("A BLAS thread override requires the sphere adapter")
+            raise ValueError("A BLAS thread override requires the native adapter")
         elif instrument != "off":
-            raise ValueError("Instrumentation is supported through the sphere adapter")
+            raise ValueError("Instrumentation is supported through the native adapter")
         package = Path(__file__).parent
         libraries = [
             library
@@ -361,6 +361,7 @@ def run_case(
             "pressure_export_seconds",
             "mesh_export_seconds",
             "numerical_settings",
+            "aerodynamics",
         ):
             if field in driver_summary:
                 manifest[field] = driver_summary[field]
@@ -464,14 +465,25 @@ def run_case(
                 surface = pv.read(stl)
                 if not isinstance(surface, pv.PolyData):
                     raise TypeError("STL reader did not return triangular surface data")
-                comparison = compare_sphere(
-                    panels,
-                    surface,
-                    center,
-                    case.analysis.method,
-                    case.analysis.alpha,
-                )
-                comparison.to_csv(results / "sphere.csv", index=False)
+                if case.geometry.kind == "sphere":
+                    assert center is not None
+                    comparison = compare_sphere(
+                        panels,
+                        surface,
+                        center,
+                        case.analysis.method,
+                        case.analysis.alpha,
+                    )
+                    comparison.to_csv(results / "sphere.csv", index=False)
+                else:
+                    write_json(
+                        results / "wing.json",
+                        validate_wing(
+                            surface,
+                            actual_triangles,
+                            driver_summary.get("aerodynamics"),
+                        ),
+                    )
                 manifest["mesh"] = str(stl.relative_to(directory))
             except (OSError, ValueError, TypeError, RuntimeError) as error:
                 manifest["comparison_unavailable"] = str(error)
@@ -479,7 +491,7 @@ def run_case(
             manifest["comparison_unavailable"] = "STL export unavailable"
         if driver_mode and "comparison_unavailable" in manifest:
             raise ValueError(
-                f"Sphere validation unavailable: {manifest['comparison_unavailable']}"
+                f"{case.geometry.kind.capitalize()} validation unavailable: {manifest['comparison_unavailable']}"
             )
         manifest["status"] = "succeeded"
     except (OSError, ValueError, subprocess.SubprocessError) as error:

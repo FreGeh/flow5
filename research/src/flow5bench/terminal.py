@@ -111,7 +111,7 @@ def _profile_timing(rows: list[dict]) -> list[str]:
                     f"  {labels[name]:29} {duration(sum(times) / 1e9):>14}{repeat}"
                 )
 
-    if driver := stages.get("sphere_driver"):
+    if driver := stages.get("sphere_driver") or stages.get("wing_driver"):
         lines.append(f"Native driver wall time  {duration(sum(driver) / 1e9)}")
         show_stages(DRIVER_STAGES)
     lines.append(f"Solver task wall time    {duration(task_seconds)}")
@@ -163,7 +163,10 @@ def render_summary(directory: Path) -> str:
         lines.append(f"Solver build       {build_desc}")
     if "solver_seconds" in data:
         lines.append(f"Solver wall time   {duration(data.get('solver_seconds'))}")
-    if geometry := data.get("geometry"):
+    geometry = data.get("geometry", {})
+    if geometry.get("kind") == "wing":
+        lines.append("Geometry           rectangular wing · span 6 m · chord 1 m")
+    elif geometry:
         mesh_policy = data.get("mesh_policy", {})
         sizing = mesh_policy.get("sizing_mode", "exact")
         policy = mesh_policy.get("policy", geometry.get("source", "fixture"))
@@ -199,6 +202,9 @@ def render_summary(directory: Path) -> str:
         lines.append(
             f"Sphere Cp error  area-weighted RMS {rms:.5g} · max absolute {peak:.5g}"
         )
+    elif (directory / "results/wing.json").is_file():
+        wing = read_json(directory / "results/wing.json")
+        lines.append(f"Wing coefficients  CL {wing['cl']:.6g} · CDi {wing['cdi']:.6g}")
     elif reason := data.get("comparison_unavailable"):
         lines.append(f"Sphere Cp comparison unavailable · {reason}")
 

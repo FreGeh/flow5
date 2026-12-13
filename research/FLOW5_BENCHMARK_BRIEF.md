@@ -130,7 +130,7 @@ For the **zero-angle linear series at 20 m/s**:
 - **The formulation comparison depends on the metric.** At 320 panels and zero angle, uniform had slightly lower RMS error than linear, approximately **0.01536 vs. 0.01678**. Linear had lower maximum error, approximately **0.03069 vs. 0.05026**. The saved uniform series covers two mesh sizes.
 - **The largest run identifies the first performance targets.** It took **58.7 s** end to end. Flow5 reported **35.0 s in LU factorization** and **16.5 s in influence matrix assembly**. Together, those stages accounted for about **88%** of wall time in that run. The two largest linear configurations each have one saved observation, so performance variability at those sizes remains unmeasured. [Runtime breakdown](runs/figures/runtime.png) · [Scaling figure](runs/figures/scaling.png)
 
-The automated, end-to-end benchmark currently covers spheres. Rectangular wings are the next geometry. The figures and logs provide a CPU baseline for assessing which numerical stage to investigate and what accuracy a future acceleration experiment would need to preserve.
+The shared driver also runs a thin rectangular wing with independent lift, induced-drag and mesh-refinement checks. [Wing benchmark](README.md#rectangular-wing) The figures and logs provide a CPU baseline for assessing which numerical stage to investigate and what accuracy a future acceleration experiment would need to preserve.
 
 ## 6. Prompt to give ChatGPT with this brief
 

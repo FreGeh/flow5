@@ -29,8 +29,6 @@ PlaneXfl *build_generated_sphere_plane(
     const Vector3d &center,
     int target_triangles);
 
-std::string compute_trimesh_hash(const TriMesh &mesh);
-
 } // namespace flow5_research
 
 #endif

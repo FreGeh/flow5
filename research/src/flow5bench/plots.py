@@ -10,7 +10,10 @@ import pyvista as pv
 
 
 def load_runs(
-    root: Path, *additional_roots: Path, include_instrumented: bool = False
+    root: Path,
+    *additional_roots: Path,
+    include_instrumented: bool = False,
+    benchmark: str | None = "sphere",
 ) -> pd.DataFrame:
     rows = []
     manifests = {
@@ -21,6 +24,8 @@ def load_runs(
     for path in sorted(manifests, key=lambda manifest: manifest.parent.name):
         manifest = json.loads(path.read_text())
         if manifest["status"] != "succeeded":
+            continue
+        if benchmark is not None and manifest.get("benchmark", "sphere") != benchmark:
             continue
         mode = manifest.get("instrumentation", {}).get("mode", "off")
         if mode != "off" and not include_instrumented:

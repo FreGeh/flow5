@@ -8,7 +8,7 @@ from typing import Literal
 
 Method = Literal["linear", "uniform"]
 Source = Literal["fixture", "generated"]
-MeshPolicyKind = Literal["fixture", "gmsh", "icosahedral"]
+MeshPolicyKind = Literal["fixture", "gmsh", "icosahedral", "structured"]
 SizingMode = Literal["exact", "approximate"]
 
 
@@ -26,7 +26,7 @@ def is_icosahedral_count(count: int) -> bool:
 
 def default_sizing_mode(policy: MeshPolicyKind) -> SizingMode:
     """Return whether a mesh policy targets an approximate or exact triangle count."""
-    return "approximate" if policy == "gmsh" else "exact"
+    return "approximate" if policy in {"gmsh", "structured"} else "exact"
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,14 @@ class SphereGeometry:
 
 
 @dataclass(frozen=True)
+class WingGeometry:
+    """Fixed rectangular thin wing with a symmetric NACA 0012 section."""
+
+    kind: Literal["wing"] = "wing"
+    source: Literal["generated"] = "generated"
+
+
+@dataclass(frozen=True)
 class MeshPolicy:
     """Meshing policy and target sizing independent of geometry and analysis."""
 
@@ -61,6 +69,8 @@ class MeshPolicy:
             raise ValueError(
                 f"Mesh policy '{self.policy}' requires sizing_mode='{expected}'"
             )
+        if self.policy == "structured" and self.target_triangles < 32:
+            raise ValueError("Wing requires at least 32 target triangles")
         if self.policy in {"gmsh", "icosahedral"} and self.target_triangles < 20:
             raise ValueError("Generated sphere requires at least 20 target triangles")
         if self.policy == "icosahedral" and not is_icosahedral_count(
@@ -95,11 +105,13 @@ class AnalysisConfig:
 class CaseSpec:
     """Resolved benchmark case separating geometry, mesh policy, and analysis."""
 
-    geometry: SphereGeometry
+    geometry: SphereGeometry | WingGeometry
     mesh: MeshPolicy
     analysis: AnalysisConfig
 
     def __post_init__(self):
+        if (self.geometry.kind == "wing") != (self.mesh.policy == "structured"):
+            raise ValueError("Wing requires the structured mesh policy")
         if (self.geometry.source == "fixture") != (self.mesh.policy == "fixture"):
             raise ValueError(
                 "Fixture geometry requires 'fixture' mesh policy; generated geometry requires 'gmsh' or 'icosahedral'"

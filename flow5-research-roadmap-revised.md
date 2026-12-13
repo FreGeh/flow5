@@ -73,30 +73,12 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python benchmarks/measure_modes.
 
 The existing native adapter (`research/native/sphere.cpp`) already links to the real flow5 C++ libraries and calls `PlaneTask::run()`. Do not replace it with GUI automation, log scraping alone or a new numerical solver.
 
-Tasks:
+Completed work:
 
-- [ ] Extract reusable simulation setup/execution/result handling from `sphere.cpp`. Keep the executable entry point thin: parse configuration, call the API, write results, return a meaningful exit status.
-- [ ] Separate geometry specification, mesh policy, numerical configuration, execution configuration, instrumentation configuration and outputs. Preserve the existing frozen Python configuration model where suitable; avoid redundant competing schemas.
-- [ ] Define explicit ownership and lifetime for flow5 objects, Gmsh initialization/finalization and process-global settings. Respect existing flow5 ownership conventions; do not blindly wrap globally owned objects in `unique_ptr`.
-- [ ] Separate common run orchestration from sphere-specific analytical validation. Split `runner.py` only where there are clear responsibilities (execution, artifact handling, validation).
-- [ ] Introduce one common native driver and one common CLI path for both the existing sphere and a second benchmark, preferably a simple rectangular wing. Validate the wing with suitable reference data/convergence checks rather than applying the sphere pressure formula.
-- [ ] Preserve existing commands and result readers where practical. If changing artifact schemas, version them and provide a clear migration strategy.
-- [ ] Add a small CMake build for the research-native targets if useful for modular compilation, tests and optional SDK dependencies. Import existing flow5 libraries; do not migrate the entire upstream qmake project. Keep the existing working build path until the replacement is verified.
-
-Illustrative target API (not an existing interface):
-
-```cpp
-SimulationConfig config{/* geometry-independent settings */};
-auto geometry = make_sphere(/* radius, mesh policy */);
-auto result = run_simulation(geometry, config);
-```
-
-Acceptance criteria:
-
-- Both geometries use the same common execution path and versioned artifact format.
-- Existing sphere numerical results are unchanged within justified tolerances after extraction.
-- A new geometry can be added primarily by implementing geometry construction and validation, without copying the entire driver.
-- One simple documented CLI command remains sufficient for a standard sphere run.
+- [x] Both geometries use the native analysis, process execution and artifact path. Geometry builders own construction and the upstream registries own inserted solver objects. The driver cleans up registries and Gmsh after the task.
+- [x] Preserved the original sphere CLI and artifacts. Added a fixed rectangular wing to the same `run` and `sweep` commands. The wing records projected planform dimensions, lift and induced drag, and its comparison stays independent of the analytical sphere pressure validation.
+- [x] Kept the existing qmake library build and native link script. Both configurations build all native targets and include new sources in the P0 seal.
+- [x] Verified the sphere outputs against P0 and tested the wing's lift symmetry, induced drag at ±5° and three mesh levels. [P1 measurements](research/docs/measurements.md#p1-shared-driver-and-wing)
 
 ## P2. Build standalone numerical kernel benchmarks and validation
 

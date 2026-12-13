@@ -70,6 +70,7 @@ def test_cli_resolves_fixture_vs_generated_cases():
         threads=2,
     )
     assert generated_case.geometry.source == "generated"
+    assert generated_case.geometry.kind == "sphere"
     assert generated_case.geometry.radius == 1.5
     assert generated_case.geometry.center == (1.0, -0.5, 0.25)
     assert generated_case.mesh.policy == "gmsh"
