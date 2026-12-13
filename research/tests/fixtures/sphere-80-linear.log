@@ -35,7 +35,7 @@ Memory footprint of the influence matrices = 0.44 MB
 
 Allocating result arrays
 
-Solving the problem... 
+Solving the problem...
 
    Making the unit RHS vectors...       done in 0.004 s
    Making the influence matrix...       done in 0.015 s

@@ -9,12 +9,13 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
+from typing import Any
 from uuid import uuid4
 
 import pyvista as pv
 
 from .build_identity import sha256, verify_build
-from .config import Config, RunSpec
+from .config import CaseSpec, Config, Mesh, RunSpec
 from .native import write_inputs
 from .parsing import parse_log, read_panel_cp
 from .profile import Capture, Mode, read_profile
@@ -29,36 +30,62 @@ def write_json(path: Path, data: object) -> None:
     temporary.replace(path)
 
 
+def _resolve_case(spec: RunSpec | CaseSpec) -> CaseSpec:
+    if isinstance(spec, CaseSpec):
+        return spec
+    return spec.to_case_spec(source="fixture")
+
+
 def run_case(
     config: Config,
-    spec: RunSpec,
+    spec: RunSpec | CaseSpec,
     *,
     instrument: Mode = "off",
     capture: Capture | None = None,
 ) -> Path:
+    case = _resolve_case(spec)
     if (instrument == "trace") != (capture is not None):
         raise ValueError("Trace mode requires one --capture selection")
-    if capture == "matrix_before_lu" and spec.panels > 80:
-        raise ValueError(
-            "Full matrix capture is limited to the configured 80-panel sphere"
-        )
-    if spec.panels not in config.meshes:
-        raise ValueError(f"No native plane asset configured for {spec.panels} panels")
-    mesh = config.meshes[spec.panels]
+    if (
+        capture == "matrix_before_lu"
+        and case.mesh.sizing_mode == "exact"
+        and case.mesh.target_triangles > 80
+    ):
+        raise ValueError("Full matrix capture is limited to at most 80 triangles")
+
+    mesh: Mesh | None = None
+    if case.geometry.source == "fixture":
+        if case.mesh.target_triangles not in config.meshes:
+            raise ValueError(
+                f"No native plane asset configured for {case.mesh.target_triangles} panels"
+            )
+        mesh = config.meshes[case.mesh.target_triangles]
+        family = mesh.family
+        center = tuple(mesh.center)
+    else:
+        family = f"sphere-{case.mesh.policy}"
+        center = case.geometry.center
+
     started = datetime.now(UTC)
     directory = config.runs / f"{started:%Y%m%dT%H%M%SZ}-{uuid4().hex[:12]}"
     directory.mkdir(parents=True)
     inputs, raw, results = (directory / name for name in ("inputs", "raw", "results"))
     for folder in (inputs, raw, results):
         folder.mkdir()
-    manifest = {
+
+    quiet_solver = instrument == "off"
+    manifest: dict[str, object] = {
         "schema_version": 1,
         "benchmark": "sphere",
-        "spec": asdict(spec),
-        "family": mesh.family,
+        "spec": case.to_legacy_spec_dict(),
+        "geometry": asdict(case.geometry),
+        "mesh_policy": asdict(case.mesh),
+        "requested_triangles": case.mesh.target_triangles,
+        "family": family,
         "precision": "double",
         "instrumentation": {"mode": instrument, "capture": capture},
-        "center": mesh.center,
+        "quiet_solver": quiet_solver,
+        "center": list(center),
         "status": "running",
         "started_utc": started.isoformat(),
         "host": {
@@ -69,27 +96,79 @@ def run_case(
     }
     manifest_path = directory / "manifest.json"
     write_json(manifest_path, manifest)
+
     try:
-        project_mode = mesh.project is not None
-        if mesh.project is not None:
+        driver_mode = case.geometry.source == "generated" or (
+            mesh is not None and mesh.project is not None
+        )
+        sources: list[Path | None]
+        if driver_mode:
             driver = config.sphere_driver
             if driver is None or not driver.is_file():
                 raise ValueError(
                     "Build the project-backed sphere driver with bash native/build-solver.sh"
                 )
-            command = [
-                str(driver),
-                str(mesh.project),
-                mesh.name,
-                spec.method,
-                str(spec.speed),
-                str(spec.alpha),
-                str(spec.threads),
-                str(raw),
-            ]
-            sources = [driver, mesh.project]
+            if case.geometry.source == "fixture":
+                assert mesh is not None and mesh.project is not None
+                command = [
+                    str(driver),
+                    "--source",
+                    "fixture",
+                    "--project",
+                    str(mesh.project),
+                    "--plane",
+                    mesh.name,
+                    "--method",
+                    case.analysis.method,
+                    "--speed",
+                    str(case.analysis.speed),
+                    "--alpha",
+                    str(case.analysis.alpha),
+                    "--threads",
+                    str(case.analysis.threads),
+                    "--output",
+                    str(raw),
+                ]
+                sources = [driver, mesh.project]
+            else:
+                command = [
+                    str(driver),
+                    "--source",
+                    "generated",
+                    "--geometry",
+                    case.geometry.kind,
+                    "--radius",
+                    str(case.geometry.radius),
+                    "--center",
+                    ",".join(map(str, case.geometry.center)),
+                    "--mesh-policy",
+                    case.mesh.policy,
+                    "--target-triangles",
+                    str(case.mesh.target_triangles),
+                    "--method",
+                    case.analysis.method,
+                    "--speed",
+                    str(case.analysis.speed),
+                    "--alpha",
+                    str(case.analysis.alpha),
+                    "--threads",
+                    str(case.analysis.threads),
+                    "--output",
+                    str(raw),
+                ]
+                sources = [driver]
+            if quiet_solver:
+                command.append("--quiet")
         else:
-            script = write_inputs(mesh, spec, inputs, raw)
+            assert mesh is not None
+            legacy_spec = RunSpec(
+                case.mesh.target_triangles,
+                case.analysis.method,
+                case.analysis.speed,
+                case.analysis.alpha,
+                case.analysis.threads,
+            )
+            script = write_inputs(mesh, legacy_spec, inputs, raw)
             command = [str(config.executable), "-s", str(script)]
             sources = [
                 config.executable,
@@ -98,9 +177,17 @@ def run_case(
                 script,
                 inputs / "polar.xml",
             ]
-        write_json(inputs / "spec.json", asdict(spec))
+
+        write_json(
+            inputs / "spec.json",
+            {
+                **case.to_legacy_spec_dict(),
+                "geometry": asdict(case.geometry),
+                "mesh_policy": asdict(case.mesh),
+            },
+        )
         log_path = raw / "benchmark.log"
-        stdout_path = log_path if project_mode else raw / "stdout.txt"
+        stdout_path = log_path if driver_mode else raw / "stdout.txt"
         env = os.environ.copy()
         env["LC_ALL"] = "C"
         for key in (
@@ -122,11 +209,10 @@ def run_case(
                 *filter(None, [env.get("LD_LIBRARY_PATH")]),
             ]
         )
-        if project_mode:
-            manifest["solver_build"] = verify_build(
-                Path(command[0]), config.library_dirs, env
-            )
-            if instrument != "off" and manifest["solver_build"]["mode"] != "profile":
+        if driver_mode:
+            solver_build = verify_build(Path(command[0]), config.library_dirs, env)
+            manifest["solver_build"] = solver_build
+            if instrument != "off" and solver_build["mode"] != "profile":
                 raise ValueError("Instrumentation requires a profiling-enabled build")
         elif instrument != "off":
             raise ValueError("Instrumentation is supported through the sphere adapter")
@@ -176,6 +262,7 @@ def run_case(
             manifest["wall_seconds"] = perf_counter() - start
         manifest["returncode"] = process.returncode
         process.check_returncode()
+
         if instrument != "off":
             if not profile.is_file():
                 raise ValueError(
@@ -187,19 +274,61 @@ def run_case(
                 for record in observations
             ):
                 raise ValueError(f"Requested capture unavailable: {capture}")
+
+        summary_path = raw / "driver_summary.json"
+        driver_summary: dict[str, Any] = (
+            json.loads(summary_path.read_text(encoding="utf-8"))
+            if summary_path.is_file()
+            else {}
+        )
+        if "solver_seconds" in driver_summary:
+            manifest["solver_seconds"] = driver_summary["solver_seconds"]
+        if "mesh_hash" in driver_summary:
+            manifest["mesh_hash"] = driver_summary["mesh_hash"]
+
         log = log_path.read_text(encoding="utf-8", errors="replace")
         manifest["flow5_log_header"] = next(iter(log.splitlines()), "")
         metrics = parse_log(log)
-        write_json(results / "metrics.json", asdict(metrics))
-        if metrics.elements != spec.panels:
-            raise ValueError(
-                f"Expected {spec.panels} logged elements, got {metrics.elements}"
+        if metrics.elements is None and "actual_triangles" in driver_summary:
+            metrics.elements = int(driver_summary["actual_triangles"])  # type: ignore[arg-type]
+        if metrics.matrix_size is None and "matrix_size" in driver_summary:
+            metrics.matrix_size = int(driver_summary["matrix_size"])  # type: ignore[arg-type]
+        if (
+            metrics.influence_matrix_memory_mib is None
+            and "influence_matrix_memory_mib" in driver_summary
+        ):
+            metrics.influence_matrix_memory_mib = float(
+                driver_summary["influence_matrix_memory_mib"]  # type: ignore[arg-type]
             )
-        exports = (
-            list(raw.glob("pressure.txt"))
-            if project_mode
-            else list((raw / mesh.name / "benchmark").glob("*.txt"))
+        write_json(results / "metrics.json", asdict(metrics))
+
+        actual_triangles = (
+            int(driver_summary["actual_triangles"])  # type: ignore[arg-type]
+            if "actual_triangles" in driver_summary
+            else metrics.elements
         )
+        if actual_triangles is None or actual_triangles < 1:
+            raise ValueError("Solver reported no surface triangles")
+        manifest["actual_triangles"] = actual_triangles
+        if (
+            case.mesh.sizing_mode == "exact"
+            and actual_triangles != case.mesh.target_triangles
+        ):
+            raise ValueError(
+                f"Expected {case.mesh.target_triangles} triangles, got {actual_triangles}"
+            )
+        if capture == "matrix_before_lu" and actual_triangles > 80:
+            raise ValueError("Full matrix capture is limited to at most 80 triangles")
+        if metrics.elements != actual_triangles:
+            raise ValueError(
+                f"Expected {actual_triangles} logged elements, got {metrics.elements}"
+            )
+
+        if driver_mode:
+            exports = list(raw.glob("pressure.txt"))
+        else:
+            assert mesh is not None
+            exports = list((raw / mesh.name / "benchmark").glob("*.txt"))
         if len(exports) != 1:
             raise ValueError(
                 f"Expected one operating-point export, found {len(exports)}"
@@ -210,9 +339,11 @@ def run_case(
             if line.split()[-1:] == ["VInf(m/s)"]:
                 alpha, beta, _, _, speed = map(float, header[index + 1].split())
                 if (
-                    not math.isclose(alpha, spec.alpha, rel_tol=1e-5, abs_tol=1e-6)
+                    not math.isclose(
+                        alpha, case.analysis.alpha, rel_tol=1e-5, abs_tol=1e-6
+                    )
                     or beta != 0
-                    or not math.isclose(speed, spec.speed, rel_tol=1e-5)
+                    or not math.isclose(speed, case.analysis.speed, rel_tol=1e-5)
                 ):
                     raise ValueError(
                         "Operating point differs from the requested alpha, beta or speed"
@@ -221,22 +352,28 @@ def run_case(
         else:
             raise ValueError("Operating-point header missing from pressure export")
         panels = read_panel_cp(export)
-        if len(panels) != spec.panels:
-            raise ValueError(f"Expected {spec.panels} pressure rows, got {len(panels)}")
+        if len(panels) != actual_triangles:
+            raise ValueError(
+                f"Expected {actual_triangles} pressure rows, got {len(panels)}"
+            )
         panels.to_csv(results / "panels.csv", index=False)
 
-        stl = (
-            raw / "mesh.stl"
-            if project_mode
-            else raw / "STL" / (mesh.name.replace("/", "_") + ".stl")
-        )
+        if driver_mode:
+            stl = raw / "mesh.stl"
+        else:
+            assert mesh is not None
+            stl = raw / "STL" / (mesh.name.replace("/", "_") + ".stl")
         if stl.is_file():
             try:
                 surface = pv.read(stl)
                 if not isinstance(surface, pv.PolyData):
                     raise TypeError("STL reader did not return triangular surface data")
                 comparison = compare_sphere(
-                    panels, surface, mesh.center, spec.method, spec.alpha
+                    panels,
+                    surface,
+                    center,
+                    case.analysis.method,
+                    case.analysis.alpha,
                 )
                 comparison.to_csv(results / "sphere.csv", index=False)
                 manifest["mesh"] = str(stl.relative_to(directory))

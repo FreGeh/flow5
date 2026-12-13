@@ -147,19 +147,25 @@ bool PlaneTask::initializeTask()
 
     XFoilTask::setCancelled(false);
 
-    traceStdLog("Initializing task\n\n");
+    if(!m_bQuietDiagnostics)
+    {
+        traceStdLog("Initializing task\n\n");
+    }
 
     // allocate virtual twist angles
     m_gamma.resize(m_pPlane->nStations());
     std::fill(m_gamma.begin(), m_gamma.end(), 0);
 
-    traceStdLog(m_pPlane->name() + EOLstr);
-    traceStdLog(m_pPlPolar->name()+"\n\n");
+    if(!m_bQuietDiagnostics)
+    {
+        traceStdLog(m_pPlane->name() + EOLstr);
+        traceStdLog(m_pPlPolar->name()+"\n\n");
+    }
 
     // check that reference dims are valid
     if(!checkWPolarData(m_pPlane, m_pPlPolar))
     {
-        traceStdLog("Aborting analysis\n");
+        if(!m_bQuietDiagnostics) traceStdLog("Aborting analysis\n");
         return false;
     }
 
@@ -168,76 +174,86 @@ bool PlaneTask::initializeTask()
     {
         if(!m_pPlPolar->isViscOnTheFly())
         {
-            traceStdLog("Warning: XFoil on the fly calculations should be selected when T.E. flaps are active\n\n");
+            if(!m_bQuietDiagnostics)
+                traceStdLog("Warning: XFoil on the fly calculations should be selected when T.E. flaps are active\n\n");
         }
     }
 
-    traceStdLog(m_pPolar3d->name() + EOLstr);
-
-    if     (m_pPolar3d->isFixedSpeedPolar())  strange = "Type 1 - Fixed speed polar";
-    else if(m_pPolar3d->isFixedLiftPolar())   strange = "Type 2 - Fixed lift polar";
-    else if(m_pPolar3d->isFixedaoaPolar())    strange = "Type 4 - Fixed "+ ALPHAstr + " polar";
-    else if(m_pPolar3d->isBetaPolar())        strange = "Type 5 - " + BETAstr + " polar";
-    else if(m_pPolar3d->isControlPolar())     strange = "Type 6 - Control polar";
-    else if(m_pPolar3d->isStabilityPolar())   strange = "Type 7 - Stability polar";
-    else if(m_pPolar3d->isBoatPolar())        strange = "Sail analysis";
-    else                                      strange = "Unsupported polar type";
-    traceStdLog(strange+"\n\n");
-
-    strange = RHOstr + std::format(" = {:9.5g} ", m_pPolar3d->density()*Units::densitytoUnit());
-    traceStdLog(strange+ Units::densityUnitLabel() + EOLstr);
-    strange = NUstr  + std::format(" = {:9.5g} ", m_pPolar3d->viscosity()*Units::viscositytoUnit());
-    traceStdLog(strange+ Units::viscosityUnitLabel()+"\n\n");
-
-    strange = std::format("RFF         = {:g}\n", Panel::RFF());
-    traceStdLog(strange);
-    strange = std::format("Core radius = {:g} ", Vortex::coreRadius()*Units::mtoUnit());
-    strange += Units::lengthUnitLabel()  + EOLstr;
-
-    if(Vortex::coreRadius()<1.e-6)
+    if(!m_bQuietDiagnostics)
     {
-        strange += "Caution: too small core radiuses can lead to numerical instabilities.\n"
-                   "Recommendation: Core radius > 1 µm\n\n";
+        traceStdLog(m_pPolar3d->name() + EOLstr);
+
+        if     (m_pPolar3d->isFixedSpeedPolar())  strange = "Type 1 - Fixed speed polar";
+        else if(m_pPolar3d->isFixedLiftPolar())   strange = "Type 2 - Fixed lift polar";
+        else if(m_pPolar3d->isFixedaoaPolar())    strange = "Type 4 - Fixed "+ ALPHAstr + " polar";
+        else if(m_pPolar3d->isBetaPolar())        strange = "Type 5 - " + BETAstr + " polar";
+        else if(m_pPolar3d->isControlPolar())     strange = "Type 6 - Control polar";
+        else if(m_pPolar3d->isStabilityPolar())   strange = "Type 7 - Stability polar";
+        else if(m_pPolar3d->isBoatPolar())        strange = "Sail analysis";
+        else                                      strange = "Unsupported polar type";
+        traceStdLog(strange+"\n\n");
+
+        strange = RHOstr + std::format(" = {:9.5g} ", m_pPolar3d->density()*Units::densitytoUnit());
+        traceStdLog(strange+ Units::densityUnitLabel() + EOLstr);
+        strange = NUstr  + std::format(" = {:9.5g} ", m_pPolar3d->viscosity()*Units::viscositytoUnit());
+        traceStdLog(strange+ Units::viscosityUnitLabel()+"\n\n");
+
+        strange = std::format("RFF         = {:g}\n", Panel::RFF());
+        traceStdLog(strange);
+        strange = std::format("Core radius = {:g} ", Vortex::coreRadius()*Units::mtoUnit());
+        strange += Units::lengthUnitLabel()  + EOLstr;
+
+        if(Vortex::coreRadius()<1.e-6)
+        {
+            strange += "Caution: too small core radiuses can lead to numerical instabilities.\n"
+                       "Recommendation: Core radius > 1 µm\n\n";
+        }
+
+
+        traceStdLog(strange);
+        traceStdLog("\n");
+
+        traceStdLog(std::format("Using {:d} threads\n\n", PanelAnalysis::s_MaxThreads));
     }
-
-
-    traceStdLog(strange);
-    traceStdLog("\n");
-
-    traceStdLog(std::format("Using {:d} threads\n\n", PanelAnalysis::s_MaxThreads));
 
 
 #ifdef INTEL_MKL
 
     MKL_Set_Num_Threads_Local(PanelAnalysis::s_MaxThreads);
-    int nt = mkl_get_max_threads();
+    if(!m_bQuietDiagnostics)
+    {
+        int nt = mkl_get_max_threads();
 
-    if (1 == mkl_get_dynamic())
-    {
-        traceStdLog(std::format("MKL dynamic threading is enabled: MKL may use less than {:d} threads for a large problem\n", nt));
-    }
-    else
-    {
-        traceStdLog(std::format("MKL dynamic threading is disabled: MKL should use {:d} threads for a large problem\n", nt));
+        if (1 == mkl_get_dynamic())
+        {
+            traceStdLog(std::format("MKL dynamic threading is enabled: MKL may use less than {:d} threads for a large problem\n", nt));
+        }
+        else
+        {
+            traceStdLog(std::format("MKL dynamic threading is disabled: MKL should use {:d} threads for a large problem\n", nt));
+        }
     }
 #endif
 
-    if(PanelAnalysis::s_bDoublePrecision) traceStdLog("Linear system calculations in floating point double precision\n\n");
-    else                                  traceStdLog("Linear system calculations in floating point single precision\n\n");
+    if(!m_bQuietDiagnostics)
+    {
+        if(PanelAnalysis::s_bDoublePrecision) traceStdLog("Linear system calculations in floating point double precision\n\n");
+        else                                  traceStdLog("Linear system calculations in floating point single precision\n\n");
 
-    if(Panel3::usingNintcheuFataMethod())
-        traceStdLog("Using S. Nintcheu-Fata's method for off-plane integrals\n\n");
-    else
-        traceStdLog("Using M. Carley's method for off-plane integrals\n\n");
+        if(Panel3::usingNintcheuFataMethod())
+            traceStdLog("Using S. Nintcheu-Fata's method for off-plane integrals\n\n");
+        else
+            traceStdLog("Using M. Carley's method for off-plane integrals\n\n");
+    }
 
     PlaneXfl *pPlaneXfl = dynamic_cast<PlaneXfl *>(m_pPlane);
 
     if(m_pPlPolar->isQuadMethod())
     {
-        traceStdLog("Initializing the quad analysis\n");
+        if(!m_bQuietDiagnostics) traceStdLog("Initializing the quad analysis\n");
         if(!pPlaneXfl)
         {
-            traceStdLog("Quad analysis not available for STL-type planes\n");
+            if(!m_bQuietDiagnostics) traceStdLog("Quad analysis not available for STL-type planes\n");
             return false;
         }
         m_pP4A = new P4Analysis;
@@ -245,31 +261,36 @@ bool PlaneTask::initializeTask()
     }
     else if(m_pPlPolar->isTriangleMethod())
     {
-        traceStdLog("Initializing the triangle analysis\n");
-
-        traceStdLog("Checking element sizes\n");
+        if(!m_bQuietDiagnostics)
+        {
+            traceStdLog("Initializing the triangle analysis\n");
+            traceStdLog("Checking element sizes\n");
+        }
         std::vector<int> criticals;
         std::vector<double> sizes;
         FL5_TIMED("mesh_element_check", m_pPlane->triMesh().checkElementSize(Vortex::coreRadius(), criticals, sizes));
         if(criticals.size()>0)
         {
-            strange = "The element size is incompatible with the vortex core size.\n"
-                      "Either increase the element size, or reduce the vortex core size to be at most 1/50 of the smallest element size.\n"
-                      "The vortex core size is set in the global analysis settings (menu option analysis/3d analysis settings).\n";
-            strange += std::format("   Core radius = {:g} ", Vortex::coreRadius()*Units::mtoUnit()) + lenlab + EOLstr;
-            strange += "      Critical elements:\n";
-            for(unsigned int i=0; i<criticals.size(); i++)
+            if(!m_bQuietDiagnostics)
             {
-                strange += std::format("      element {:5d}   width={:11.5g} ",
-                                             criticals.at(i),
-                                             sizes.at(i)*Units::mtoUnit()) + lenlab;
-                strange += std::format("  ratio = 1/{:.1f}", sizes.at(i)/Vortex::coreRadius()) + EOLstr;
+                strange = "The element size is incompatible with the vortex core size.\n"
+                          "Either increase the element size, or reduce the vortex core size to be at most 1/50 of the smallest element size.\n"
+                          "The vortex core size is set in the global analysis settings (menu option analysis/3d analysis settings).\n";
+                strange += std::format("   Core radius = {:g} ", Vortex::coreRadius()*Units::mtoUnit()) + lenlab + EOLstr;
+                strange += "      Critical elements:\n";
+                for(unsigned int i=0; i<criticals.size(); i++)
+                {
+                    strange += std::format("      element {:5d}   width={:11.5g} ",
+                                                 criticals.at(i),
+                                                 sizes.at(i)*Units::mtoUnit()) + lenlab;
+                    strange += std::format("  ratio = 1/{:.1f}", sizes.at(i)/Vortex::coreRadius()) + EOLstr;
+                }
+                traceStdLog(strange+"\n\n");
             }
-            traceStdLog(strange+"\n\n");
             m_bError = true;
             return false;
         }
-        traceStdLog("   ...done\n\n");
+        if(!m_bQuietDiagnostics) traceStdLog("   ...done\n\n");
 
         if(m_pPlPolar->isTriUniformMethod())
         {
@@ -293,7 +314,7 @@ bool PlaneTask::initializeTask()
         }
         case xfl::EXTERNALPOLAR:
         {
-            traceStdLog("External polars are not available for calculation\n");
+            if(!m_bQuietDiagnostics) traceStdLog("External polars are not available for calculation\n");
             return false;
         }
         case xfl::T1POLAR:
@@ -309,29 +330,36 @@ bool PlaneTask::initializeTask()
             std::string outstring;
             // rotate the flaps in position before connecting to prevent connections at flap edges if deflection is non-zero
             if(pPlaneXfl) { FL5_TIMED("configure_flaps", pPlaneXfl->setFlaps(m_pPlPolar, 0.0, outstring)); }
-            traceStdLog(outstring);
+            if(!m_bQuietDiagnostics) traceStdLog(outstring);
 
-            auto start = std::chrono::system_clock::now();
+            std::chrono::system_clock::time_point start;
+            if(!m_bQuietDiagnostics) start = std::chrono::system_clock::now();
 
             if(m_pPlPolar->isTriangleMethod())
             {
 
-                traceStdLog("Connecting triangular panels...");
+                if(!m_bQuietDiagnostics) traceStdLog("Connecting triangular panels...");
 
                 bool connected;
                 FL5_TIMED("connect_tri_mesh", connected = m_pPlane->connectTriMesh(true, false, true));
                 if(!connected)
                 {
-                    strange = "\n   Error making trailing edge connections -- aborting.\n\n";
-                    traceStdLog(strange);
+                    if(!m_bQuietDiagnostics)
+                    {
+                        strange = "\n   Error making trailing edge connections -- aborting.\n\n";
+                        traceStdLog(strange);
+                    }
                     m_bError = true;
                     return false;
                 }
 
-                auto end = std::chrono::system_clock::now();
-                auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-                strange = std::format("   done in {:.3f} s\n", double(duration)/1000.0);
-                traceStdLog(strange);
+                if(!m_bQuietDiagnostics)
+                {
+                    auto end = std::chrono::system_clock::now();
+                    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+                    strange = std::format("   done in {:.3f} s\n", double(duration)/1000.0);
+                    traceStdLog(strange);
+                }
             }
 
             if(fabs(m_pPlPolar->phi())>AOAPRECISION)
@@ -416,23 +444,26 @@ bool PlaneTask::initializeTask()
         }
     }
 
-    strange  = std::format("Counted {:d} elements\n", m_pPA->nPanels());
-    strange += std::format("Matrix size = {:d}\n\n",  m_pPA->matSize());
-    traceStdLog(strange);
+    if(!m_bQuietDiagnostics)
+    {
+        strange  = std::format("Counted {:d} elements\n", m_pPA->nPanels());
+        strange += std::format("Matrix size = {:d}\n\n",  m_pPA->matSize());
+        traceStdLog(strange);
 
-    unsigned int memsize = 0;
-    memsize += m_pPA->m_aijd.size()  * sizeof(double);
-    memsize += m_pPA->m_aijf.size()  * sizeof(float);
-    memsize += m_pPA->m_ipiv.size()  * sizeof(int);
-    memsize += m_pPA->m_Vij_x.size() * sizeof(float);
-    memsize += m_pPA->m_Vij_y.size() * sizeof(float);
-    memsize += m_pPA->m_Vij_z.size() * sizeof(float);
-    strange  = std::format("Memory footprint of the influence matrices = {:.2f} MB\n\n", float(memsize)/1024.0/1024.0);
-    traceStdLog(strange);
+        unsigned int memsize = 0;
+        memsize += m_pPA->m_aijd.size()  * sizeof(double);
+        memsize += m_pPA->m_aijf.size()  * sizeof(float);
+        memsize += m_pPA->m_ipiv.size()  * sizeof(int);
+        memsize += m_pPA->m_Vij_x.size() * sizeof(float);
+        memsize += m_pPA->m_Vij_y.size() * sizeof(float);
+        memsize += m_pPA->m_Vij_z.size() * sizeof(float);
+        strange  = std::format("Memory footprint of the influence matrices = {:.2f} MB\n\n", float(memsize)/1024.0/1024.0);
+        traceStdLog(strange);
+    }
 
     if(isCancelled()) return false;
 
-    traceStdLog("Allocating result arrays\n");
+    if(!m_bQuietDiagnostics) traceStdLog("Allocating result arrays\n");
     FL5_TIMED("allocate_results", allocatePlaneResultArrays());
 
     return true;
@@ -2134,7 +2165,7 @@ bool PlaneTask::T123458Loop()
     FL5_SCOPE("fixed_geometry_analysis");
     std::string strange, str, outstring;
 
-    traceStdLog("\nSolving the problem... \n\n");
+    if(!m_bQuietDiagnostics) traceStdLog("\nSolving the problem... \n\n");
 
     m_pPA->m_nStations = m_pPlane->nStations();// for assertion checks only?
 
@@ -2143,13 +2174,13 @@ bool PlaneTask::T123458Loop()
 
     if(!setLinearSolution()) return false;     // the matrix could not be built or factorized: no operating point can be computed
 
-    traceStdLog("   Making unit panel velocities... ");
+    if(!m_bQuietDiagnostics) traceStdLog("   Making unit panel velocities... ");
 
     int N = int(m_pPA->m_uVLocal.size());
     std::vector<Vector3d> uVLocal(N), vVLocal(N), wVLocal(N); // keep a copy since these velocity arrays are modified during the calculation of derivatives
     FL5_TIMED("unit_panel_velocities", m_pPA->makeLocalVelocities(m_pPA->m_uRHS, m_pPA->m_vRHS, m_pPA->m_wRHS, uVLocal, vVLocal, wVLocal, objects::windDirection(0,0)));
 
-    traceStdLog("     done\n");
+    if(!m_bQuietDiagnostics) traceStdLog("     done\n");
 
     Vector3d CoG = m_pPlPolar->CoGCtrl(m_Ctrl);
     double mass = m_pPlPolar->massCtrl(m_Ctrl);
@@ -2157,9 +2188,12 @@ bool PlaneTask::T123458Loop()
     if(isCancelled()) return true;
 
     m_nRHS = int(m_T8Opps.size());
-    strange = std::format("   Calculating {:d} operating point", m_nRHS);
-    if(m_nRHS>1) strange +="s";
-    traceStdLog(EOLstr+strange+EOLstr);
+    if(!m_bQuietDiagnostics)
+    {
+        strange = std::format("   Calculating {:d} operating point", m_nRHS);
+        if(m_nRHS>1) strange +="s";
+        traceStdLog(EOLstr+strange+EOLstr);
+    }
 
     for(unsigned int io=0; io<m_T8Opps.size(); io++)
     {
@@ -2180,35 +2214,41 @@ bool PlaneTask::T123458Loop()
         m_QInf  = t8opp.Vinf();
         m_Ctrl  = 0.0;
 
-        outstring = "     ";
-        outstring += ALPHAstr + std::format("={:g}", m_Alpha) + DEGstr + ", ";
-        outstring += BETAstr  + std::format("={:g}", m_Beta)  + DEGstr + ", ";
-        outstring += PHIstr   + std::format("={:g}", m_Phi)   + DEGstr + ", ";
+        if(!m_bQuietDiagnostics)
+        {
+            outstring = "     ";
+            outstring += ALPHAstr + std::format("={:g}", m_Alpha) + DEGstr + ", ";
+            outstring += BETAstr  + std::format("={:g}", m_Beta)  + DEGstr + ", ";
+            outstring += PHIstr   + std::format("={:g}", m_Phi)   + DEGstr + ", ";
 
-        if(m_pPlPolar->isType1() || m_pPlPolar->isType4() || m_pPlPolar->isType5() || m_pPlPolar->isType8())
-            outstring += "V" + INFstr + std::format("={:g} ", m_QInf*Units::mstoUnit()) + Units::speedUnitLabel() + EOLstr;
-        else
-            outstring += "V" + INFstr + ": adjusted" + EOLstr;
+            if(m_pPlPolar->isType1() || m_pPlPolar->isType4() || m_pPlPolar->isType5() || m_pPlPolar->isType8())
+                outstring += "V" + INFstr + std::format("={:g} ", m_QInf*Units::mstoUnit()) + Units::speedUnitLabel() + EOLstr;
+            else
+                outstring += "V" + INFstr + ": adjusted" + EOLstr;
 
-        traceStdLog(outstring);
+            traceStdLog(outstring);
+        }
 
         if(!m_pPlPolar->isVLM())
         {
-            traceStdLog("       Creating source strengths...\n");
+            if(!m_bQuietDiagnostics) traceStdLog("       Creating source strengths...\n");
             FL5_TIMED("source_strengths", m_pPA->makeSourceStrengths(objects::windDirection(m_Alpha, m_Beta)));
             FL5_OBSERVE(researchprofile::array("source_strengths", m_pPA->m_Sigma.data(), m_pPA->m_Sigma.size(), 1);)
         }
 
-        if(m_pPlPolar->isVLM())
-            traceStdLog("       Calculating vortex circulations...\n");
-        else
-            traceStdLog("       Calculating doublet strengths...\n");
+        if(!m_bQuietDiagnostics)
+        {
+            if(m_pPlPolar->isVLM())
+                traceStdLog("       Calculating vortex circulations...\n");
+            else
+                traceStdLog("       Calculating doublet strengths...\n");
+        }
 
         FL5_TIMED("doublet_strengths", m_pPA->makeUnitDoubletStrengths(m_Alpha, m_Beta));
         FL5_OBSERVE(researchprofile::array("doublet_strengths", m_pPA->m_Mu.data(), m_pPA->m_Mu.size(), 1);)
 
 
-        traceStdLog("       Calculating far field forces...\n");
+        if(!m_bQuietDiagnostics) traceStdLog("       Calculating far field forces...\n");
 
         FL5_TIMED("far_field_forces", computeInducedForces(m_Alpha, m_Beta, 1.0));
         FL5_TIMED("far_field_drag", computeInducedDrag(m_Alpha, m_Beta, 1.0));
@@ -2221,13 +2261,16 @@ bool PlaneTask::T123458Loop()
         else if(m_pPlPolar->isType2() || m_pPlPolar->isType3())
         {
             std::string str;
-            traceStdLog("       Calculating balance speeds...\n");
+            if(!m_bQuietDiagnostics) traceStdLog("       Calculating balance speeds...\n");
             if (m_pPlPolar->isFixedLiftPolar())
                 m_QInf = computeBalanceSpeeds(m_Alpha, m_pPlPolar->mass(), m_bError, "", str);
             else if(m_pPlPolar->isGlidePolar())
                 m_QInf = computeGlideSpeed(m_Alpha, m_pPlPolar->mass(), str);
-            strange = "             " + str + EOLstr;
-            traceStdLog(strange);
+            if(!m_bQuietDiagnostics)
+            {
+                strange = "             " + str + EOLstr;
+                traceStdLog(strange);
+            }
         }
         else if(m_pPlPolar->isType4())
         {
@@ -2246,7 +2289,7 @@ bool PlaneTask::T123458Loop()
 
         if (isCancelled()) return true;
 
-        traceStdLog("       Calculating on-body pressure coefficients...\n");
+        if(!m_bQuietDiagnostics) traceStdLog("       Calculating on-body pressure coefficients...\n");
         std::vector<Vector3d> VLocal;
         std::vector<Vector3d> VInf(m_pPA->nPanels());
         std::fill(VInf.begin(), VInf.end(), objects::windDirection(m_Alpha, m_Beta));
@@ -2263,14 +2306,17 @@ bool PlaneTask::T123458Loop()
 
         FL5_TIMED("scale_results_to_speed", scaleResultsToSpeed(1.0, m_QInf));
 
-        str = "       Calculating plane\n";
-        traceStdLog(str);
+        if(!m_bQuietDiagnostics)
+        {
+            str = "       Calculating plane\n";
+            traceStdLog(str);
+        }
         PlaneOpp *pPOpp;
         FL5_TIMED("aerodynamic_postprocessing",
             pPOpp = computePlane(m_Ctrl, m_Alpha, m_Beta, m_pPlPolar->phi(), m_QInf, mass, CoG, false));
         if(!pPOpp)
         {
-            traceStdLog("\n          Error generating the operating point... discarding\n\n");
+            if(!m_bQuietDiagnostics) traceStdLog("\n          Error generating the operating point... discarding\n\n");
             continue;
         }
 
@@ -2278,18 +2324,21 @@ bool PlaneTask::T123458Loop()
 
         if(m_bDerivatives)
         {
-            traceStdLog("          Calculating derivatives and eigenthings\n");
+            if(!m_bQuietDiagnostics) traceStdLog("          Calculating derivatives and eigenthings\n");
             computeStability(pPOpp, true);
         }
         else
         {
-            traceStdLog("          Skipping derivatives and eigenthings\n");
+            if(!m_bQuietDiagnostics) traceStdLog("          Skipping derivatives and eigenthings\n");
         }
 
         FL5_TIMED("store_operating_point", storePOpp(pPOpp));
 
-        traceEndOppLog(m_Alpha);
-        traceStdLog("          Done operating point\n\n");
+        if(!m_bQuietDiagnostics)
+        {
+            traceEndOppLog(m_Alpha);
+            traceStdLog("          Done operating point\n\n");
+        }
     }
 
     return true;
@@ -2655,7 +2704,7 @@ void PlaneTask::run()
     m_bError = m_bError || m_pPA->m_bWarning;
 
     if(m_AnalysisStatus!=xfl::CANCELLED) m_AnalysisStatus = xfl::FINISHED;  // finish the analysis before sending the final condition_variable
-    traceStdLog("\nDone plane task.\n"); // final notification after flag is set to FINISHED so that sender thread may exit
+    if(!m_bQuietDiagnostics) traceStdLog("\nDone plane task.\n"); // final notification after flag is set to FINISHED so that sender thread may exit
 }
 
 
@@ -3165,31 +3214,37 @@ bool PlaneTask::setLinearSolution()
 {
     FL5_SCOPE("linear_solution");
     std::string strange;
+    std::chrono::system_clock::time_point start;
+    auto log_stage_duration = [&](const char *fmt) {
+        auto end = std::chrono::system_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+        start = end;
+        double seconds = double(duration) / 1000.0;
+        traceStdLog(std::vformat(fmt, std::make_format_args(seconds)));
+    };
 
-    auto start = std::chrono::system_clock::now();
-
-    traceStdLog("   Making the unit RHS vectors...");
+    if(!m_bQuietDiagnostics)
+    {
+        start = std::chrono::system_clock::now();
+        traceStdLog("   Making the unit RHS vectors...");
+    }
     FL5_TIMED("unit_rhs", m_pPA->makeUnitRHSVectors());
     FL5_OBSERVE(researchprofile::array("unit_rhs_x", m_pPA->m_uRHS.data(), m_pPA->m_uRHS.size(), 1);)
 
-    auto end = std::chrono::system_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-    start = end;
-    strange = std::format("       done in {:.3f} s\n", double(duration)/1000.0);
-
-    traceStdLog(strange);
+    if(!m_bQuietDiagnostics)
+    {
+        log_stage_duration("       done in {:.3f} s\n");
+    }
 
     if (isCancelled()) return true;
 
-    traceStdLog("   Making the influence matrix...");
+    if(!m_bQuietDiagnostics) traceStdLog("   Making the influence matrix...");
     FL5_TIMED("influence_matrix", m_pPA->makeInfluenceMatrix());
 
-    end = std::chrono::system_clock::now();
-    duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-    start = end;
-    strange = std::format("       done in {:.3f} s\n", double(duration)/1000.0);
-
-    traceStdLog(strange);
+    if(!m_bQuietDiagnostics)
+    {
+        log_stage_duration("       done in {:.3f} s\n");
+    }
 
     if(m_pPA->m_bMatrixError)
     {
@@ -3200,46 +3255,40 @@ bool PlaneTask::setLinearSolution()
 
     if(!m_pPlPolar->isVLM())
     {
-        traceStdLog("   Adding the wake's contribution...");
+        if(!m_bQuietDiagnostics) traceStdLog("   Adding the wake's contribution...");
         FL5_TIMED("wake_contribution", m_pPA->addWakeContribution());
 
-
-        end = std::chrono::system_clock::now();
-        duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-        start = end;
-        strange = std::format("    done in {:.3f} s\n", double(duration)/1000.0);
-        traceStdLog(strange);
+        if(!m_bQuietDiagnostics)
+        {
+            log_stage_duration("    done in {:.3f} s\n");
+        }
 
         if(m_pPA->m_bMatrixError) return false;
     }
     if (isCancelled()) return true;
 
-    traceStdLog("   LAPACK - LU factorization...");
+    if(!m_bQuietDiagnostics) traceStdLog("   LAPACK - LU factorization...");
     if (!m_pPA->LUfactorize())
     {
-        traceStdLog(" singular matrix, aborting\n");
+        if(!m_bQuietDiagnostics) traceStdLog(" singular matrix, aborting\n");
 
         m_bError = true;
         return false;
     }
 
-    end = std::chrono::system_clock::now();
-    duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-    start = end;
-    strange = std::format("         done in {:.3f} s\n", double(duration)/1000.0);
-    traceStdLog(strange);
+    if(!m_bQuietDiagnostics)
+    {
+        log_stage_duration("         done in {:.3f} s\n");
+    }
     if (isCancelled()) return true;
 
-    traceStdLog("   Back-substituting RHS...");
+    if(!m_bQuietDiagnostics) traceStdLog("   Back-substituting RHS...");
     m_pPA->backSubUnitRHS(m_pPA->m_uRHS.data(), m_pPA->m_vRHS.data(), m_pPA->m_wRHS.data(), m_pPA->m_pRHS.data(), m_pPA->m_qRHS.data(), m_pPA->m_rRHS.data());
 
-
-    end = std::chrono::system_clock::now();
-    duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
-    start = end;
-    strange = std::format("             done in {:.3f} s\n", double(duration)/1000.0);
-
-    traceStdLog(strange);
+    if(!m_bQuietDiagnostics)
+    {
+        log_stage_duration("             done in {:.3f} s\n");
+    }
 
 //    listArrays(m_pPA->m_uRHS, m_pPA->m_wRHS);
 

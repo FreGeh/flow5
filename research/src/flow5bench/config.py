@@ -7,10 +7,119 @@ from pathlib import Path
 from typing import Literal
 
 Method = Literal["linear", "uniform"]
+Source = Literal["fixture", "generated"]
+MeshPolicyKind = Literal["fixture", "gmsh", "icosahedral"]
+SizingMode = Literal["exact", "approximate"]
+
+
+def is_icosahedral_count(count: int) -> bool:
+    """Return True if count equals 20 * 4^k for a non-negative integer k."""
+    if count < 20 or count % 20 != 0:
+        return False
+    ratio = count // 20
+    while ratio > 1:
+        if ratio % 4 != 0:
+            return False
+        ratio //= 4
+    return True
+
+
+def default_sizing_mode(policy: MeshPolicyKind) -> SizingMode:
+    """Return whether a mesh policy targets an approximate or exact triangle count."""
+    return "approximate" if policy == "gmsh" else "exact"
+
+
+@dataclass(frozen=True)
+class SphereGeometry:
+    """Parametric sphere geometry independent of meshing and solver settings."""
+
+    kind: Literal["sphere"] = "sphere"
+    source: Source = "fixture"
+    radius: float = 1.0
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+    def __post_init__(self):
+        if not math.isfinite(self.radius) or self.radius <= 0:
+            raise ValueError("Sphere radius must be positive and finite")
+        if len(self.center) != 3 or not all(map(math.isfinite, self.center)):
+            raise ValueError("Sphere center must have three finite coordinates")
+
+
+@dataclass(frozen=True)
+class MeshPolicy:
+    """Meshing policy and target sizing independent of geometry and analysis."""
+
+    policy: MeshPolicyKind = "fixture"
+    target_triangles: int = 80
+    sizing_mode: SizingMode = "exact"
+
+    def __post_init__(self):
+        if self.target_triangles < 1:
+            raise ValueError("Target triangle count must be positive")
+        expected = default_sizing_mode(self.policy)
+        if self.sizing_mode != expected:
+            raise ValueError(
+                f"Mesh policy '{self.policy}' requires sizing_mode='{expected}'"
+            )
+        if self.policy in {"gmsh", "icosahedral"} and self.target_triangles < 20:
+            raise ValueError("Generated sphere requires at least 20 target triangles")
+        if self.policy == "icosahedral" and not is_icosahedral_count(
+            self.target_triangles
+        ):
+            raise ValueError(
+                "Icosahedral mesh policy requires exact 20 * 4^k target triangles"
+            )
+
+
+@dataclass(frozen=True)
+class AnalysisConfig:
+    """Solver formulation and operating-point configuration."""
+
+    method: Method
+    speed: float = 20.0
+    alpha: float = 0.0
+    threads: int = 1
+
+    def __post_init__(self):
+        if self.threads < 1:
+            raise ValueError("Panel count and thread limit must be positive")
+        if (
+            not math.isfinite(self.speed)
+            or self.speed <= 0
+            or not math.isfinite(self.alpha)
+        ):
+            raise ValueError("Expected finite alpha and positive finite speed")
+
+
+@dataclass(frozen=True)
+class CaseSpec:
+    """Resolved benchmark case separating geometry, mesh policy, and analysis."""
+
+    geometry: SphereGeometry
+    mesh: MeshPolicy
+    analysis: AnalysisConfig
+
+    def __post_init__(self):
+        if (self.geometry.source == "fixture") != (self.mesh.policy == "fixture"):
+            raise ValueError(
+                "Fixture geometry requires 'fixture' mesh policy; generated geometry requires 'gmsh' or 'icosahedral'"
+            )
+
+    def to_legacy_spec_dict(self) -> dict[str, object]:
+        """Return the legacy spec mapping for manifest compatibility."""
+        return {
+            "panels": self.mesh.target_triangles,
+            "method": self.analysis.method,
+            "speed": self.analysis.speed,
+            "alpha": self.analysis.alpha,
+            "threads": self.analysis.threads,
+        }
 
 
 @dataclass(frozen=True)
 class RunSpec:
+    """Compact legacy specification for sphere fixture runs."""
+
     panels: int
     method: Method
     speed: float = 20
@@ -26,6 +135,34 @@ class RunSpec:
             or not math.isfinite(self.alpha)
         ):
             raise ValueError("Expected finite alpha and positive finite speed")
+
+    def to_case_spec(
+        self,
+        *,
+        source: Source = "fixture",
+        radius: float = 1.0,
+        center: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        mesh_policy: MeshPolicyKind | None = None,
+    ) -> CaseSpec:
+        policy: MeshPolicyKind = (
+            mesh_policy
+            if mesh_policy is not None
+            else ("fixture" if source == "fixture" else "gmsh")
+        )
+        return CaseSpec(
+            SphereGeometry(source=source, radius=radius, center=center),
+            MeshPolicy(
+                policy=policy,
+                target_triangles=self.panels,
+                sizing_mode=default_sizing_mode(policy),
+            ),
+            AnalysisConfig(
+                method=self.method,
+                speed=self.speed,
+                alpha=self.alpha,
+                threads=self.threads,
+            ),
+        )
 
 
 @dataclass(frozen=True)

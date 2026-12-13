@@ -63,6 +63,7 @@ Task3d::Task3d()
 
     m_bKeepOpps = false;
     m_bStdOut   = false;
+    m_bQuietDiagnostics = false;
 
     m_qRHS = -1;
     m_nRHS = 0;
@@ -79,6 +80,7 @@ Task3d::~Task3d()
 
 void Task3d::traceStdLog(std::string const &str)
 {
+    if(m_bQuietDiagnostics) return;
     // notify the parent thread
     TaskReport report;
     report.setMsg(str);
@@ -97,6 +99,7 @@ void Task3d::traceStdLog(std::string const &str)
 
 void Task3d::traceEndOppLog(double ctrl)
 {
+    if(m_bQuietDiagnostics) return;
     // notify the parent thread
     TaskReport report;
     report.setCtrl(ctrl);
@@ -109,6 +112,7 @@ void Task3d::traceEndOppLog(double ctrl)
 
 void Task3d::traceVPWLog(double ctrl)
 {
+    if(m_bQuietDiagnostics) return;
     TaskReport report;
     report.m_Ctrl = ctrl;
     report.m_Vortons = m_pPA->m_Vorton;

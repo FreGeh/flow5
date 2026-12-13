@@ -30,4 +30,3 @@ project = "benchmarks/sphere.fl5"
 name = "Sphere fuse 5120"
 family = "sphere-fuse"
 center = [0.0, 0.0, 0.0]
-

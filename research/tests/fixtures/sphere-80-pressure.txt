@@ -7,17 +7,17 @@ benchmark
                CL                 CX                 CY        CD_inviscid         CD_viscous                 Cl        Cm_inviscid         Cm_viscous        Cn_inviscid        Cn_viscous
                 0                  0                  0                  0                  0                  0                  0                  0                  0                  0
 
-          CP.x(m)            CP.y(m)            CP.z(m)            NP.x(m)  
-               -0                 -0                 -0                  0  
+          CP.x(m)            CP.y(m)            CP.z(m)            NP.x(m)
+               -0                 -0                 -0                  0
 
-         mass(kg)           CoG.x(m)           CoG.y(m)           CoG.z(m)    CoG_Ixx(kg.m²)    CoG_Iyy(kg.m²)    CoG_Izz(kg.m²)    CoG_Ixz(kg.m²)  
+         mass(kg)           CoG.x(m)           CoG.y(m)           CoG.z(m)    CoG_Ixx(kg.m²)    CoG_Iyy(kg.m²)    CoG_Izz(kg.m²)    CoG_Ixz(kg.m²)
                 0                  0                  0                  0                  0                  0                  0                  0
 
-              CXu                CZu                Cmu                CXa                CZa                Cma                CXq                CZq                Cmq  
-                0                  0                  0                  0                  0                  0                  0                  0                  0  
+              CXu                CZu                Cmu                CXa                CZa                Cma                CXq                CZq                Cmq
+                0                  0                  0                  0                  0                  0                  0                  0                  0
 
-              Cyb                Clb                Cnb                Cyp                Clp                Cnp                Cyr                Clr                Cnr  
-                0                  0                  0                  0                  0                  0                  0                  0                  0  
+              Cyb                Clb                Cnb                Cyp                Clp                Cnp                Cyr                Clr                Cnr
+                0                  0                  0                  0                  0                  0                  0                  0                  0
 
 
 

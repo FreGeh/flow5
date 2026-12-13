@@ -20,11 +20,8 @@ if [[ -f "$build/.research-build-mode" && $(cat "$build/.research-build-mode") !
     printf 'Choose a separate build directory for each mode.\n' >&2
     exit 2
 fi
-if [[ -n $(git -C "$root" status --porcelain -- flow5-lib flow5-io-lib XFoil-lib flow5.pro) ]]; then
-    printf 'Commit solver source changes before creating a reproducible build.\n' >&2
-    exit 2
-fi
 revision=$(git -C "$root" rev-parse HEAD)
+pre_build_digest=$(PYTHONPATH="$research/src" python3 -m flow5bench.source_seal "$root")
 rm -f "$build/research-build.json"
 printf '%s\n' "$mode" > "$build/.research-build-mode"
 (
@@ -35,4 +32,4 @@ printf '%s\n' "$mode" > "$build/.research-build-mode"
   done
 )
 bash "$research/native/build.sh" "$root" "$build" "$mode"
-python3 "$research/native/seal-build.py" "$root" "$build" "$mode" "$revision"
+PYTHONPATH="$research/src" python3 "$research/native/seal-build.py" "$root" "$build" "$mode" "$revision" "$pre_build_digest"

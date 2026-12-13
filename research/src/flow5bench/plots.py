@@ -33,6 +33,15 @@ def load_runs(
         row = dict(
             manifest["spec"],
             **metrics,
+            panels=manifest.get("actual_triangles", manifest["spec"]["panels"]),
+            requested_triangles=manifest.get(
+                "requested_triangles", manifest["spec"]["panels"]
+            ),
+            actual_triangles=manifest.get(
+                "actual_triangles", manifest["spec"]["panels"]
+            ),
+            solver_seconds=manifest.get("solver_seconds"),
+            mesh_hash=manifest.get("mesh_hash"),
             run=run,
             family=manifest["family"],
             wall_seconds=manifest["wall_seconds"],

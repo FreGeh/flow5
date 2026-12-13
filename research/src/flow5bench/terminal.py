@@ -11,6 +11,7 @@ from .profile import interaction_counts, read_profile
 
 DRIVER_STAGES = {
     "load_project": "Load sphere project",
+    "generate_geometry": "Generate sphere geometry",
     "prepare_plane": "Prepare plane geometry",
     "configure_analysis": "Configure analysis",
     "export_pressure": "Export pressure results",
@@ -65,17 +66,29 @@ def duration(seconds: float | None) -> str:
     return "unreported" if seconds is None else f"{seconds * 1000:,.3f} ms"
 
 
+def _build_label(data: dict) -> str:
+    build_mode = data.get("solver_build", {}).get("mode")
+    if build_mode == "baseline":
+        return "clean-baseline"
+    if build_mode == "profile":
+        return "profile-build"
+    return "unsealed"
+
+
 def format_runs(paths: list[Path]) -> str:
     lines = [
-        f"{'Run ID':38} {'Status':10} {'Panels':>6} {'Method':8} {'Mode':10} {'Process wall':>15}"
+        f"{'Run ID':38} {'Status':10} {'Panels':>6} {'Method':8} {'Build':14} {'Mode':10} {'Solver wall':>14} {'Process wall':>15}"
     ]
     for path in paths:
         data = read_json(path)
         spec = data["spec"]
+        panels = data.get("actual_triangles", spec["panels"])
         mode = data.get("instrumentation", {}).get("mode", "off")
+        build = _build_label(data)
         lines.append(
-            f"{path.parent.name:38} {data['status']:10} {spec['panels']:>6} "
-            f"{spec['method']:8} {mode:10} {duration(data.get('wall_seconds')):>15}"
+            f"{path.parent.name:38} {data['status']:10} {panels:>6} "
+            f"{spec['method']:8} {build:14} {mode:10} {duration(data.get('solver_seconds')):>14} "
+            f"{duration(data.get('wall_seconds')):>15}"
         )
     return "\n".join(lines)
 
@@ -123,14 +136,44 @@ def render_summary(directory: Path) -> str:
     data = read_json(directory / "manifest.json")
     spec = data["spec"]
     mode = data.get("instrumentation", {}).get("mode", "off")
+    actual = data.get("actual_triangles", spec["panels"])
+    requested = data.get("requested_triangles", spec["panels"])
+    panel_label = (
+        f"{actual:,} panels"
+        if actual == requested
+        else f"{actual:,} panels (requested {requested:,})"
+    )
     lines = [
         f"{directory.name}  ·  {data['status']}",
         (
-            f"{spec['panels']:,} panels · {spec['method']} · {spec['speed']:g} m/s · "
+            f"{panel_label} · {spec['method']} · {spec['speed']:g} m/s · "
             f"alpha {spec['alpha']:g}° · {spec['threads']} flow5 thread(s) · {mode}"
         ),
         f"Process wall time  {duration(data.get('wall_seconds'))}",
     ]
+    if "solver_build" in data:
+        build_mode = data["solver_build"].get("mode")
+        build_desc = (
+            "clean baseline (instrumentation compiled out)"
+            if build_mode == "baseline"
+            else "profiling-enabled"
+            if build_mode == "profile"
+            else str(build_mode)
+        )
+        lines.append(f"Solver build       {build_desc}")
+    if "solver_seconds" in data:
+        lines.append(f"Solver wall time   {duration(data.get('solver_seconds'))}")
+    if geometry := data.get("geometry"):
+        mesh_policy = data.get("mesh_policy", {})
+        sizing = mesh_policy.get("sizing_mode", "exact")
+        policy = mesh_policy.get("policy", geometry.get("source", "fixture"))
+        center = tuple(geometry.get("center", (0.0, 0.0, 0.0)))
+        lines.append(
+            f"Geometry           {geometry.get('kind', 'sphere')} ({geometry.get('source', 'fixture')}) · "
+            f"R={geometry.get('radius', 1.0):g} · center={center} · {policy} ({sizing})"
+        )
+    if mesh_hash := data.get("mesh_hash"):
+        lines.append(f"Mesh hash          {mesh_hash[:12]}")
     if data["status"] != "succeeded":
         if data.get("error"):
             lines.append(data["error"])
@@ -171,13 +214,19 @@ def render_summary(directory: Path) -> str:
                 f" · reflected {counts.get('reflected_pairs', 0):,}"
             )
     else:
-        lines.extend(["", "Native flow5 timings"])
-        for stage in metrics.get("stages", []):
-            label = NATIVE_STAGES.get(stage["name"], stage["name"])
-            value = (
-                "0 ms (reported)"
-                if stage["seconds"] == 0
-                else duration(stage["seconds"])
+        stages = metrics.get("stages", [])
+        if stages:
+            lines.extend(["", "Native flow5 timings"])
+            for stage in stages:
+                label = NATIVE_STAGES.get(stage["name"], stage["name"])
+                value = (
+                    "0 ms (reported)"
+                    if stage["seconds"] == 0
+                    else duration(stage["seconds"])
+                )
+                lines.append(f"  {label:29} {value:>14}")
+        elif data.get("quiet_solver"):
+            lines.append(
+                "\nClean solver timing: no stage tracking or log emission during PlaneTask::run"
             )
-            lines.append(f"  {label:29} {value:>14}")
     return "\n".join(lines)

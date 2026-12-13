@@ -1,8 +1,14 @@
-// Run a project-backed sphere using the public flow5 API (see PlaneRun4).
+// Run a fixture-backed or generated parametrized sphere using the public flow5 API.
+#include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include <QCoreApplication>
 #include "researchprofile.h"
@@ -17,72 +23,232 @@
 #include <planetask.h>
 #include <planexfl.h>
 
+#include "sphere_geometry.h"
+
+namespace {
+
+struct DriverOptions {
+    std::string source = "fixture"; // "fixture" or "generated"
+    std::string project;
+    std::string plane_name;
+    std::string geometry = "sphere";
+    double radius = 1.0;
+    Vector3d center{0.0, 0.0, 0.0};
+    std::string mesh_policy = "gmsh"; // "gmsh" or "icosahedral"
+    int target_triangles = 80;
+    std::string method;
+    double speed = 20.0;
+    double alpha = 0.0;
+    int threads = 1;
+    std::string output;
+    bool quiet = false;
+};
+
+Vector3d parse_center(const std::string &text)
+{
+    std::stringstream stream(text);
+    std::string item;
+    std::vector<double> values;
+    while (std::getline(stream, item, ',')) {
+        values.push_back(std::stod(item));
+    }
+    if (values.size() != 3)
+        throw std::runtime_error("Expected center as x,y,z");
+    for (double value : values) {
+        if (!std::isfinite(value))
+            throw std::runtime_error("Center coordinates must be finite");
+    }
+    return Vector3d(values[0], values[1], values[2]);
+}
+
+DriverOptions parse_args(int argc, char **argv)
+{
+    DriverOptions opts;
+    if (argc == 8 && argv[1][0] != '-') {
+        opts.source = "fixture";
+        opts.project = argv[1];
+        opts.plane_name = argv[2];
+        opts.method = argv[3];
+        opts.speed = std::stod(argv[4]);
+        opts.alpha = std::stod(argv[5]);
+        opts.threads = std::stoi(argv[6]);
+        opts.output = argv[7];
+        return opts;
+    }
+
+    auto require_value = [&](int &i, const std::string &flag) -> std::string {
+        if (i + 1 >= argc)
+            throw std::runtime_error("Missing value for " + flag);
+        return argv[++i];
+    };
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--source")
+            opts.source = require_value(i, arg);
+        else if (arg == "--project")
+            opts.project = require_value(i, arg);
+        else if (arg == "--plane")
+            opts.plane_name = require_value(i, arg);
+        else if (arg == "--geometry")
+            opts.geometry = require_value(i, arg);
+        else if (arg == "--radius")
+            opts.radius = std::stod(require_value(i, arg));
+        else if (arg == "--center")
+            opts.center = parse_center(require_value(i, arg));
+        else if (arg == "--mesh-policy")
+            opts.mesh_policy = require_value(i, arg);
+        else if (arg == "--target-triangles")
+            opts.target_triangles = std::stoi(require_value(i, arg));
+        else if (arg == "--method")
+            opts.method = require_value(i, arg);
+        else if (arg == "--speed")
+            opts.speed = std::stod(require_value(i, arg));
+        else if (arg == "--alpha")
+            opts.alpha = std::stod(require_value(i, arg));
+        else if (arg == "--threads")
+            opts.threads = std::stoi(require_value(i, arg));
+        else if (arg == "--output")
+            opts.output = require_value(i, arg);
+        else if (arg == "--quiet")
+            opts.quiet = true;
+        else
+            throw std::runtime_error("Unknown option: " + arg);
+    }
+
+    if (opts.output.empty() || opts.method.empty())
+        throw std::runtime_error("Missing required --method or --output");
+    if (opts.method != "linear" && opts.method != "uniform")
+        throw std::runtime_error("Unknown triangle method: " + opts.method);
+    if (!std::isfinite(opts.speed) || opts.speed <= 0.0 || !std::isfinite(opts.alpha))
+        throw std::runtime_error("Expected positive finite speed and finite alpha");
+    if (opts.threads < 1)
+        throw std::runtime_error("Thread limit must be positive");
+    if (opts.source == "fixture") {
+        if (opts.project.empty() || opts.plane_name.empty())
+            throw std::runtime_error("Fixture source requires --project and --plane");
+    } else if (opts.source == "generated") {
+        if (opts.geometry != "sphere")
+            throw std::runtime_error("Unsupported generated geometry: " + opts.geometry);
+        if (!std::isfinite(opts.radius) || opts.radius <= 0.0)
+            throw std::runtime_error("Sphere radius must be positive and finite");
+        if (opts.target_triangles < 20)
+            throw std::runtime_error("Sphere target triangles must be at least 20");
+        if (opts.mesh_policy != "gmsh" && opts.mesh_policy != "icosahedral")
+            throw std::runtime_error("Unknown mesh policy: " + opts.mesh_policy);
+    } else {
+        throw std::runtime_error("Unknown source: " + opts.source);
+    }
+    return opts;
+}
+
+void write_driver_summary(
+    const std::filesystem::path &path,
+    double solver_seconds,
+    int actual_triangles,
+    int matrix_size,
+    double matrix_memory_mib,
+    const std::string &mesh_hash,
+    bool quiet_solver)
+{
+    std::ofstream out(path);
+    out << std::setprecision(17);
+    out << "{\n"
+        << "  \"solver_seconds\": " << solver_seconds << ",\n"
+        << "  \"actual_triangles\": " << actual_triangles << ",\n"
+        << "  \"matrix_size\": " << matrix_size << ",\n"
+        << "  \"influence_matrix_memory_mib\": " << matrix_memory_mib << ",\n"
+        << "  \"mesh_hash\": \"" << mesh_hash << "\",\n"
+        << "  \"quiet_solver\": " << (quiet_solver ? "true" : "false") << "\n"
+        << "}\n";
+    out.close();
+    if (!out)
+        throw std::runtime_error("Could not write driver_summary.json");
+}
+
+} // namespace
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    if (argc != 8) {
-        std::cerr << "Usage: sphere-native PROJECT PLANE METHOD SPEED ALPHA THREADS OUTPUT\n";
-        return 2;
-    }
     try {
+        const DriverOptions opts = parse_args(argc, argv);
         FL5_SCOPE("sphere_driver");
-        std::string log;
         FL5_TIMED("initialize_gmsh",
             gmsh::initialize();
             gmsh::option::setNumber("General.Terminal", 0));
         std::cout << fl5::versionName(true) << std::endl;
-        bool loaded;
-        FL5_TIMED("load_project", loaded = io::loadProject(argv[1], log));
-        if (!loaded)
-            throw std::runtime_error(log);
+
         PlaneXfl *plane = nullptr;
-        for (int i = 0; i < Objects3d::nPlanes(); ++i) {
-            auto *candidate = dynamic_cast<PlaneXfl *>(Objects3d::planeAt(i));
-            if (candidate && candidate->name() == argv[2]) {
-                plane = candidate;
-                break;
+        if (opts.source == "fixture") {
+            std::string log;
+            bool loaded = false;
+            FL5_TIMED("load_project", loaded = io::loadProject(opts.project, log));
+            if (!loaded)
+                throw std::runtime_error(log);
+            for (int i = 0; i < Objects3d::nPlanes(); ++i) {
+                auto *candidate = dynamic_cast<PlaneXfl *>(Objects3d::planeAt(i));
+                if (candidate && candidate->name() == opts.plane_name) {
+                    plane = candidate;
+                    break;
+                }
             }
+            if (!plane)
+                throw std::runtime_error("Sphere plane missing from project");
+        } else {
+            FL5_TIMED("generate_geometry",
+                plane = flow5_research::build_generated_sphere_plane(
+                    opts.mesh_policy, opts.radius, opts.center, opts.target_triangles));
         }
-        if (!plane)
-            throw std::runtime_error("Sphere plane missing from project");
 
         FL5_TIMED("prepare_plane", plane->makePlane(true, false, true));
-        PlanePolar *polar;
+        const std::string mesh_hash = flow5_research::compute_trimesh_hash(plane->triMesh());
+        const int actual_triangles = plane->triMesh().nPanels();
+
+        PlanePolar *polar = nullptr;
         {
             FL5_SCOPE("configure_analysis");
             polar = new PlanePolar;
             polar->setName("benchmark");
             polar->setPlaneName(plane->name());
             polar->setType(xfl::T1POLAR);
-            const std::string method(argv[3]);
-            if (method != "linear" && method != "uniform")
-                throw std::runtime_error("Unknown triangle method");
-            polar->setAnalysisMethod(method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM);
+            polar->setAnalysisMethod(opts.method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM);
             polar->setThinSurfaces(false);
             polar->setViscous(false);
             polar->setVortonWake(false);
-            polar->setVelocity(std::stod(argv[4]));
+            polar->setVelocity(opts.speed);
             polar->setBetaSpec(0);
             Objects3d::insertPlanePolar(polar);
 
-            PanelAnalysis::setMaxThreadCount(std::stoi(argv[6]));
+            PanelAnalysis::setMaxThreadCount(opts.threads);
             PanelAnalysis::setDoublePrecision(true);
         }
         PlaneTask task;
         {
             FL5_SCOPE("configure_task");
-            task.outputToStdIO(true);
+            task.outputToStdIO(!opts.quiet);
+            task.setQuietDiagnostics(opts.quiet);
             task.setKeepOpps(true);
             task.setObjects(plane, polar);
             task.setComputeDerivatives(false);
-            task.setOppList({std::stod(argv[5])});
+            task.setOppList({opts.alpha});
         }
+
+        const auto solver_start = std::chrono::steady_clock::now();
         task.run();
+        const auto solver_end = std::chrono::steady_clock::now();
+        const double solver_seconds = std::chrono::duration<double>(solver_end - solver_start).count();
+
         if (task.planeOppList().size() != 1)
             throw std::runtime_error("Expected one fresh operating point");
 
+        const int matrix_size = task.panelAnalysis() ? task.panelAnalysis()->matSize() : 0;
+        const double elem_bytes = PanelAnalysis::bDoublePrecision() ? 8.0 : 4.0;
+        const double matrix_memory_mib =
+            static_cast<double>(matrix_size) * static_cast<double>(matrix_size) * elem_bytes / 1048576.0;
+
         const auto *opp = task.planeOppList().front();
-        std::filesystem::path output(argv[7]);
+        std::filesystem::path output(opts.output);
         std::string main_data, panel_data;
         {
             FL5_SCOPE("export_pressure");
@@ -95,10 +261,20 @@ int main(int argc, char **argv)
                 throw std::runtime_error("Could not write pressure export");
         }
         auto stl = QString::fromStdString((output / "mesh.stl").string());
-        int mesh_result;
+        int mesh_result = 0;
         FL5_TIMED("export_mesh", mesh_result = io::exportTriMeshToSTL(stl, 1.0, plane->triMesh()));
         if (mesh_result < 0)
             std::cerr << "Could not write STL export\n";
+
+        write_driver_summary(
+            output / "driver_summary.json",
+            solver_seconds,
+            actual_triangles,
+            matrix_size,
+            matrix_memory_mib,
+            mesh_hash,
+            opts.quiet
+        );
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

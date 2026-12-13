@@ -8,7 +8,7 @@ At 80 TriLinear panels the exported comparison CSVs were byte-identical across t
 
 ## Overhead pilot
 
-The workload was the 80-panel linear sphere, one flow5 thread, with five repetitions in rotated mode order. Wall time was measured from subprocess start through completion, excluding library identity checks. This includes process startup, project load, geometry preparation, solver execution and export.
+The workload was the 80-panel linear sphere, one flow5 thread, with five repetitions in rotated mode order. Process wall time (`wall_seconds`) was measured from subprocess start through completion, excluding library identity checks. This includes process startup, project load or geometry generation, plane preparation, solver execution and export. Clean solver wall time (`solver_seconds`) is measured separately with one outer monotonic clock (`std::chrono::steady_clock`) around `PlaneTask::run`, with `task.outputToStdIO(false)` and no stage tracking or export inside that interval when instrumentation is `off` or compiled out.
 
 | Mode | Minimum (s) | Median (s) | Maximum (s) |
 |---|---:|---:|---:|

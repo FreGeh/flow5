@@ -6,39 +6,31 @@ import subprocess
 import sys
 from pathlib import Path
 
+from flow5bench.source_seal import (
+    compute_core_source_seal,
+    compute_driver_sources,
+)
+
 
 def main():
     root, build = map(Path, sys.argv[1:3])
-    mode, revision = sys.argv[3:]
+    mode, revision, pre_build_digest = sys.argv[3:6]
     names = ("XFoil-lib", "flow5-lib", "flow5-io-lib")
     current = subprocess.check_output(
         ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
     ).strip()
     if revision != current:
         raise SystemExit("Solver revision changed during build")
-    dirty = subprocess.check_output(
-        ["git", "-C", str(root), "status", "--porcelain", "--", *names, "flow5.pro"],
-        text=True,
-    )
-    if dirty:
+    seal = compute_core_source_seal(root)
+    if seal["source_digest"] != pre_build_digest:
         raise SystemExit("Solver source changed during build")
-    driver_sources = {
-        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (
-            root / "research/native/sphere.cpp",
-            root / "research/native/build.sh",
-        )
-    }
+
+    driver_sources = compute_driver_sources(root)
     libraries = {}
     for name in names:
         for lib in sorted((build / name).glob("*.so.1")):
             with lib.open("rb") as stream:
                 libraries[lib.name] = hashlib.file_digest(stream, "sha256").hexdigest()
-    trees = {}
-    for name in (*names, "flow5.pro"):
-        trees[name] = subprocess.check_output(
-            ["git", "-C", str(root), "rev-parse", f"{revision}:{name}"], text=True
-        ).strip()
     if len(libraries) != 3:
         raise SystemExit("Expected flow5, flow5 IO, and XFoil libraries")
     with (build / "sphere-native").open("rb") as stream:
@@ -51,10 +43,12 @@ def main():
             for line in (build / "flow5-lib/Makefile").read_text().splitlines()
             if line.startswith("DEFINES ")
         ),
-        "schema_version": 1,
+        "schema_version": 2,
         "mode": mode,
         "revision": revision,
-        "source_trees": trees,
+        "source_digest": seal["source_digest"],
+        "source_file_count": seal["file_count"],
+        "dirty_worktree": seal["dirty"],
         "libraries": libraries,
         "qmake": subprocess.check_output(
             ["qmake6", "-query", "QT_VERSION"], text=True

@@ -1,14 +1,25 @@
 """Command-line entry points for simulations and stored results."""
 
 import sys
-from enum import Enum
-from itertools import product
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from .config import RunSpec, load_config
+from .config import load_config
+from .experiment import (
+    DEFAULT_PROFILE_CONFIG,
+    Benchmark,
+    Figure,
+    MeshPolicyOption,
+    PanelMethod,
+    SphereSource,
+    parse_center,
+    resolve_case_spec,
+    resolve_config_path,
+    resolve_result_roots,
+    resolve_sweep_specs,
+)
 from .profile import (
     Capture,
     Mode,
@@ -17,6 +28,11 @@ from .profile import (
     raw_profile,
     read_profile,
 )
+
+# Preserve module-level aliases used by existing tests and callers.
+_resolve_case_spec = resolve_case_spec
+_result_roots = resolve_result_roots
+_parse_center = parse_center
 
 app = typer.Typer(invoke_without_command=True, no_args_is_help=False)
 
@@ -32,12 +48,21 @@ def main(context: typer.Context):
 
 
 @app.command()
-def menu(config: Path = Path("bench.toml")):
+def menu(
+    config: Path = DEFAULT_PROFILE_CONFIG,
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="Use the clean baseline build (bench-baseline.toml) instead of the profile build.",
+        ),
+    ] = False,
+):
     """Open the guided sphere benchmark menu."""
     from .menu import open_menu
 
     try:
-        open_menu(config)
+        open_menu(resolve_config_path(config, baseline=baseline))
     except typer.Abort:
         typer.echo("\nMenu closed")
     except (OSError, ValueError) as error:
@@ -45,52 +70,70 @@ def menu(config: Path = Path("bench.toml")):
         raise typer.Exit(1) from error
 
 
-class Benchmark(str, Enum):
-    sphere = "sphere"
-
-
-class PanelMethod(str, Enum):
-    linear = "linear"
-    uniform = "uniform"
-
-
-class Figure(str, Enum):
-    convergence = "convergence"
-    runtime = "runtime"
-    scaling = "scaling"
-    workflow = "workflow"
-
-
 @app.command()
 def run(
     benchmark: Benchmark,
-    panels: int = typer.Option(...),
+    panels: Annotated[int | None, typer.Option()] = None,
+    target_triangles: Annotated[int | None, typer.Option()] = None,
+    source: SphereSource = SphereSource.auto,
+    radius: float = 1.0,
+    center: str = "0,0,0",
+    mesh_policy: MeshPolicyOption | None = None,
     method: PanelMethod = PanelMethod.linear,
     speed: float = 20,
     alpha: float = 0,
     threads: int = 1,
-    config: Path = Path("bench.toml"),
+    config: Annotated[
+        Path,
+        typer.Option(
+            help="Config TOML path (defaults to bench.toml, the profiling-enabled build)."
+        ),
+    ] = DEFAULT_PROFILE_CONFIG,
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="Use the clean baseline build (bench-baseline.toml) with instrumentation compiled out.",
+        ),
+    ] = False,
     instrument: Mode = "off",
     capture: Capture | None = None,
 ):
     """Run one operating point."""
     from .runner import run_case
+    from .terminal import render_summary
 
     try:
+        if (
+            panels is not None
+            and target_triangles is not None
+            and panels != target_triangles
+        ):
+            raise ValueError(
+                "Pass either --panels or --target-triangles, not conflicting values"
+            )
+        count = target_triangles if target_triangles is not None else panels
+        if count is None:
+            raise ValueError("Specify --target-triangles or --panels")
+        settings = load_config(resolve_config_path(config, baseline=baseline))
+        spec = resolve_case_spec(
+            settings,
+            count=count,
+            source=source,
+            radius=radius,
+            center=parse_center(center),
+            mesh_policy=mesh_policy,
+            method=method,
+            speed=speed,
+            alpha=alpha,
+            threads=threads,
+        )
         directory = run_case(
-            load_config(config),
-            RunSpec(
-                panels,
-                "linear" if method is PanelMethod.linear else "uniform",
-                speed,
-                alpha,
-                threads,
-            ),
+            settings,
+            spec,
             instrument=instrument,
             capture=capture,
         )
-        from .terminal import render_summary
-
         typer.echo(render_summary(directory), err=True)
         typer.echo(directory)
     except (OSError, ValueError, RuntimeError) as error:
@@ -103,41 +146,56 @@ def sweep(
     benchmark: Benchmark,
     method: Annotated[list[PanelMethod] | None, typer.Option()] = None,
     panels: Annotated[list[int] | None, typer.Option()] = None,
+    target_triangles: Annotated[list[int] | None, typer.Option()] = None,
+    source: SphereSource = SphereSource.auto,
+    radius: float = 1.0,
+    center: str = "0,0,0",
+    mesh_policy: MeshPolicyOption | None = None,
     speed: Annotated[list[float] | None, typer.Option()] = None,
     alpha: Annotated[list[float] | None, typer.Option()] = None,
     threads: Annotated[list[int] | None, typer.Option()] = None,
     repeat: int = 1,
-    config: Path = Path("bench.toml"),
+    config: Annotated[
+        Path,
+        typer.Option(
+            help="Config TOML path (defaults to bench.toml, the profiling-enabled build)."
+        ),
+    ] = DEFAULT_PROFILE_CONFIG,
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="Use the clean baseline build (bench-baseline.toml) with instrumentation compiled out.",
+        ),
+    ] = False,
     instrument: Mode = "off",
 ):
     """Run a Cartesian product of sphere cases sequentially."""
     from .runner import run_case
 
     try:
-        settings = load_config(config)
+        settings = load_config(resolve_config_path(config, baseline=baseline))
         if instrument == "trace":
             raise ValueError("Use bench run with --capture for an explicit trace")
-        counts = panels or sorted(settings.meshes)
-        if repeat < 1 or not counts or set(counts) - settings.meshes.keys():
+        if panels and target_triangles:
+            raise ValueError("Pass either --panels or --target-triangles in a sweep")
+        counts = target_triangles or panels or sorted(settings.meshes)
+        if repeat < 1 or not counts:
             raise ValueError(
-                "Sweep requires a positive repeat count and configured sphere meshes"
+                "Sweep requires a positive repeat count and target triangle counts"
             )
-        specs = [
-            RunSpec(
-                count,
-                "linear" if model is PanelMethod.linear else "uniform",
-                velocity,
-                angle,
-                limit,
-            )
-            for count, model, velocity, angle, limit in product(
-                counts,
-                method or [PanelMethod.linear],
-                speed or [20.0],
-                alpha or [0.0],
-                threads or [1],
-            )
-        ]
+        specs = resolve_sweep_specs(
+            settings,
+            counts=counts,
+            source=source,
+            radius=radius,
+            center=parse_center(center),
+            mesh_policy=mesh_policy,
+            methods=method,
+            speeds=speed,
+            alphas=alpha,
+            threads=threads,
+        )
     except (OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
@@ -161,7 +219,14 @@ def sweep(
 def plot(
     figure: Figure,
     output: Path | None = None,
-    config: Path = Path("bench.toml"),
+    config: Path = DEFAULT_PROFILE_CONFIG,
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="Read runs from the clean baseline config (bench-baseline.toml).",
+        ),
+    ] = False,
     run_id: str | None = None,
 ):
     """Save a figure from completed runs."""
@@ -174,7 +239,7 @@ def plot(
     )
 
     try:
-        root = load_config(config).runs
+        root = load_config(resolve_config_path(config, baseline=baseline)).runs
         if figure is Figure.workflow:
             if run_id is None:
                 raise ValueError("Workflow requires --run-id")
@@ -212,23 +277,24 @@ def plot(
         raise typer.Exit(1) from error
 
 
-def _result_roots(config: Path | None) -> list[Path]:
-    if config is not None:
-        return [load_config(config).runs]
-    roots = [load_config(Path("bench.toml")).runs]
-    baseline = Path("bench-baseline.toml")
-    if baseline.is_file():
-        roots.append(load_config(baseline).runs)
-    return roots
-
-
 @app.command()
-def runs(limit: Annotated[int, typer.Option(min=1)] = 10, config: Path | None = None):
-    """List recent runs, including their mode and process wall time."""
+def runs(
+    limit: Annotated[int, typer.Option(min=1)] = 10,
+    config: Path | None = None,
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="List only runs from the clean baseline config (bench-baseline.toml).",
+        ),
+    ] = False,
+):
+    """List recent runs, including their build, mode and process wall time."""
     from .terminal import format_runs, run_manifests
 
     try:
-        paths = run_manifests(_result_roots(config))
+        selected = resolve_config_path(config, baseline=True) if baseline else config
+        paths = run_manifests(_result_roots(selected))
         if not paths:
             raise ValueError("No runs found")
         typer.echo(format_runs(paths[:limit]))
@@ -241,13 +307,21 @@ def runs(limit: Annotated[int, typer.Option(min=1)] = 10, config: Path | None = 
 def inspect(
     run_id: Annotated[str | None, typer.Argument()] = None,
     config: Path | None = None,
+    baseline: Annotated[
+        bool,
+        typer.Option(
+            "--baseline",
+            help="Inspect runs from the clean baseline config (bench-baseline.toml).",
+        ),
+    ] = False,
     details: bool = False,
 ):
     """Show timings and accuracy for a stored run, defaulting to the latest."""
     from .terminal import render_summary, run_manifests
 
     try:
-        paths = run_manifests(_result_roots(config), run_id)
+        selected = resolve_config_path(config, baseline=True) if baseline else config
+        paths = run_manifests(_result_roots(selected), run_id)
         if not paths:
             raise ValueError(f"No run found: {run_id}" if run_id else "No runs found")
         directory = paths[0].parent

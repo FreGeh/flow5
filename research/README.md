@@ -21,17 +21,26 @@ The stock XML runner requires explicit plane definitions and the plane XML write
 
 ```bash
 uv run bench run sphere --panels 80 --method linear
+uv run bench run sphere --target-triangles 200 --radius 1.5 --center 0.5,-0.2,0.3 --method linear
+uv run bench run sphere --target-triangles 320 --source generated --mesh-policy icosahedral --method uniform
 uv run bench run sphere --panels 320 --method uniform --speed 20 --alpha 5 --threads 1
 uv run bench sweep sphere --panels 80 --panels 320 --method linear --method uniform --repeat 2
+uv run bench sweep sphere --target-triangles 150 --target-triangles 300 --source generated --method linear
 uv run bench plot convergence
 uv run bench plot runtime
 uv run bench plot scaling
 uv run --group analysis jupyter lab notebooks/sphere.ipynb
 ```
 
-The panel count selects a predefined mesh. Speed is in m/s, alpha in degrees, and threads is the flow5 thread limit. Beta is fixed at zero. Sphere settings use a thick, inviscid, fixed-speed analysis in double precision. BLAS thread limits are controlled by the linked library and process environment. Keep them fixed across a scaling experiment. The 5,120-panel linear case allocates a large dense system.
+By default, `--panels` selects a saved project fixture when it matches a configured mesh (`80`, `320`, `1280`, `5120`) and no custom geometry flags are passed. Passing `--target-triangles` with a non-fixture size, `--source generated`, `--radius`, `--center`, or `--mesh-policy gmsh|icosahedral` generates a parametrized sphere using flow5's native OpenCASCADE/Gmsh or icosahedral (`geom::makeSphere`) capabilities:
 
-Each run writes a manifest, resolved inputs, the original calculation log and native exports, plus CSV and JSON results. Failures retain their directory and diagnostic output. Wall time includes process startup and export. Matrix memory is the reported influence-matrix allocation in MiB. Stage durations retain printed zeroes and use null for recognized stages with no reported duration.
+- **`fixture`** (`sizing_mode: exact`): loads the saved `sphere.fl5` asset (`80`, `320`, `1280`, `5120` triangles).
+- **`gmsh`** (`sizing_mode: approximate`, default for generated spheres): builds an analytical sphere (`radius > 0`, finite `center`) via Gmsh OpenCASCADE and targets `target_triangles >= 20` using characteristic element size $h = \sqrt{16\pi R^2 / (\sqrt{3} N)}$. The actual triangle count is recorded alongside the requested count.
+- **`icosahedral`** (`sizing_mode: exact`): uses `geom::makeSphere` and requires an exact $20 \cdot 4^k$ triangle count.
+
+Speed is in m/s, alpha in degrees, and threads is the flow5 thread limit. Beta is fixed at zero. Sphere settings use a thick, inviscid, fixed-speed analysis in double precision. BLAS thread limits are controlled by the linked library and process environment. Keep them fixed across a scaling experiment. The 5,120-panel linear case allocates a large dense system.
+
+Each run writes a manifest, resolved inputs, the original calculation log and native exports, plus CSV and JSON results. Failures retain their directory and diagnostic output. `manifest.json` records `geometry`, `mesh_policy`, `requested_triangles`, `actual_triangles`, a deterministic SHA-256 `mesh_hash` over the solver's `TriMesh` vertices, `solver_seconds`, and `wall_seconds`. Matrix memory is the reported influence-matrix allocation in MiB. Stage durations retain printed zeroes and use null for recognized stages with no reported duration.
 
 The triangle text export labels its centroid as a control point. For linear Cp the reference averages analytical pressure over the three matched vertices. For uniform Cp the solver applies one panel velocity to all three slots and the comparison uses the panel centroid. The PyVista figure attaches error to the matching STL cells. Pressure comparison is marked unavailable when exported mesh data cannot be associated uniquely.
 
@@ -81,7 +90,7 @@ uv run bench sweep sphere --panels 80 --panels 320 --method linear --instrument 
 
 A single run prints a compact report to stderr and its run directory to stdout, so shell scripts can capture the directory. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. Baseline runs display the timings available from the native flow5 log.
 
-Process wall time includes startup, geometry preparation, solver execution, and export. Structured task wall time starts at `PlaneTask::run`. Stage timers use monotonic elapsed time around the actual work. The LU timer measures the factorization call, while pre-LU array statistics and CSV export appear as **Matrix observation**. Stage times are inclusive. Worker blocks can run concurrently and their times are already inside the assembly stage. Existing profiles preserve the timing boundaries used when they were recorded.
+Process wall time (`wall_seconds`) includes subprocess startup, Gmsh initialization, project load or geometry generation/meshing, solver execution, and pressure/STL export. Clean solver wall time (`solver_seconds`) is measured with one outer `std::chrono::steady_clock` around `PlaneTask::run`; when instrumentation is `off` (including the compiled-out baseline build), `task.outputToStdIO(false)` disables progress/log emission during `PlaneTask::run`, and no stage tracking or export occurs inside that interval. Structured task wall time in `profile.jsonl` (`plane_task`) starts at `PlaneTask::run` when profiling is enabled. Stage timers use monotonic elapsed time around the actual work. The LU timer measures the factorization call, while pre-LU array statistics and CSV export appear as **Matrix observation**. Stage times are inclusive. Worker blocks can run concurrently and their times are already inside the assembly stage. Existing profiles preserve the timing boundaries used when they were recorded.
 
 ## Guided menu
 

@@ -1392,14 +1392,14 @@ void PlaneOpp::exportPanel3DataToString(Plane const *pPlane, PlanePolar const *p
                         cp /= 3.0;
 
                         strong = std::format("{:17d}", p3.index())        +sep;
-                        strong += std::format("{:17g}", p3.CoG().x)       +sep;
-                        strong += std::format("{:17g}", p3.CoG().y)       +sep;
-                        strong += std::format("{:17g}", p3.CoG().z)       +sep;
-                        strong += std::format("{:17g}", p3.normal().x)    +sep;
-                        strong += std::format("{:17g}", p3.normal().y)    +sep;
-                        strong += std::format("{:17g}", p3.normal().z)    +sep;
-                        strong += std::format("{:17g}", p3.area())        +sep;
-                        strong += std::format("{:17g}", cp)               +"\n";
+                        strong += std::format("{:17.10g}", p3.CoG().x)    +sep;
+                        strong += std::format("{:17.10g}", p3.CoG().y)    +sep;
+                        strong += std::format("{:17.10g}", p3.CoG().z)    +sep;
+                        strong += std::format("{:17.10g}", p3.normal().x) +sep;
+                        strong += std::format("{:17.10g}", p3.normal().y) +sep;
+                        strong += std::format("{:17.10g}", p3.normal().z) +sep;
+                        strong += std::format("{:17.10g}", p3.area())     +sep;
+                        strong += std::format("{:17.10g}", cp)            +"\n";
 
                         out << strong;
                         p++;
@@ -1423,14 +1423,14 @@ void PlaneOpp::exportPanel3DataToString(Plane const *pPlane, PlanePolar const *p
                 cp /= 3.0;
 
                 strong =  std::format("{:17d}", p3.index())       +sep;
-                strong += std::format("{:17g}", p3.CoG().x)       +sep;
-                strong += std::format("{:17g}", p3.CoG().y)       +sep;
-                strong += std::format("{:17g}", p3.CoG().z)       +sep;
-                strong += std::format("{:17g}", p3.normal().x)    +sep;
-                strong += std::format("{:17g}", p3.normal().y)    +sep;
-                strong += std::format("{:17g}", p3.normal().z)    +sep;
-                strong += std::format("{:17g}", p3.area())        +sep;
-                strong += std::format("{:17g}", cp)               +"\n";
+                strong += std::format("{:17.10g}", p3.CoG().x)    +sep;
+                strong += std::format("{:17.10g}", p3.CoG().y)    +sep;
+                strong += std::format("{:17.10g}", p3.CoG().z)    +sep;
+                strong += std::format("{:17.10g}", p3.normal().x) +sep;
+                strong += std::format("{:17.10g}", p3.normal().y) +sep;
+                strong += std::format("{:17.10g}", p3.normal().z) +sep;
+                strong += std::format("{:17.10g}", p3.area())     +sep;
+                strong += std::format("{:17.10g}", cp)            +"\n";
 
 
                 out << strong;

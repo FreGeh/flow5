@@ -110,6 +110,8 @@ class FL5LIB_EXPORT Task3d
 
         void setKeepOpps(bool b) {m_bKeepOpps=b;}
         void outputToStdIO(bool b) {m_bStdOut=b;}
+        void setQuietDiagnostics(bool b) {m_bQuietDiagnostics=b;}
+        bool quietDiagnostics() const {return m_bQuietDiagnostics;}
 
 
         void traceVPWLog(double ctrl);
@@ -159,6 +161,7 @@ class FL5LIB_EXPORT Task3d
 
         bool m_bKeepOpps;
         bool m_bStdOut;
+        bool m_bQuietDiagnostics;
 
 
         static int s_MaxNRHS;
