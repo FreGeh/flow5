@@ -10,6 +10,8 @@ import pandas as pd
 Mode = Literal["off", "timing", "statistics", "trace"]
 Capture = Literal[
     "matrix_before_lu",
+    "kernel_reference",
+    "kernel_pairs",
     "unit_rhs_x",
     "source_strengths",
     "doublet_strengths",
@@ -24,10 +26,13 @@ def read_profile(path: Path, expected_mode: str | None = None) -> list[dict]:
         except StopIteration as error:
             raise ValueError(f"Empty instrumentation file: {path}") from error
         rows = [json.loads(line) for line in lines]
-    if header["schema_version"] != 1 or (
-        expected_mode and header["mode"] != expected_mode
-    ):
+    version = header["schema_version"]
+    if version not in {1, 2} or (expected_mode and header["mode"] != expected_mode):
         raise ValueError("Unexpected instrumentation schema or mode")
+    if version == 2:
+        if not rows or rows[-1] != {"kind": "complete"}:
+            raise ValueError(f"Incomplete instrumentation file: {path}")
+        rows.pop()
     scopes = {entry["id"]: entry for entry in rows if entry["kind"] == "scope"}
     if not scopes or len(scopes) != sum(entry["kind"] == "scope" for entry in rows):
         raise ValueError("Missing or duplicate instrumentation scope IDs")

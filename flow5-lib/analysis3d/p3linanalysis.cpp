@@ -24,6 +24,9 @@
 
 
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <thread>
 #include <iostream>
 #include <format>
@@ -59,9 +62,79 @@ P3LinAnalysis::P3LinAnalysis() : P3Analysis()
 }
 
 
-void P3LinAnalysis::makeMatrixBlock(int iBlock)
+void P3LinAnalysis::makeInfluenceMatrix()
+{
+    if (m_bBatchedDoubletPotential &&
+        (!s_bDoublePrecision || !m_pPolar3d->bDirichlet() ||
+         m_pPolar3d->bGroundEffect() || m_pPolar3d->bFreeSurfaceEffect() ||
+         std::any_of(m_Panel3.begin(), m_Panel3.end(), [](const Panel3 &panel) {
+             return panel.isMidPanel() || panel.isNullTriangle() || panel.area() <= 0 ||
+                    !std::isfinite(panel.area());
+         })))
+    {
+        m_bMatrixError = true;
+        traceStdLog("Batched doublet potential requires valid thick FP64 Dirichlet panels without reflections.");
+        return;
+    }
+    P3Analysis::makeInfluenceMatrix();
+}
+
+/**
+ * @stage{matrix_block}
+ * The batched thick-surface path caches receiver quadrature data for each row and writes nine coefficients per emitting triangle.
+ */
+void P3LinAnalysis::makeBatchedPotentialBlock(int iBlock)
 {
     FL5_OBSERVE(researchprofile::MatrixBlockCounts counts;)
+    const int panels = nPanels();
+    const int order = 3 * panels;
+    const int blockSize = panels / m_nBlocks + 1;
+    const int first = iBlock * blockSize;
+    const int last = std::min(first + blockSize, panels);
+    if (first >= last) return;
+
+    std::vector<Panel3::DoubletBlock> blocks(panels);
+    // The base assembly resets and reads this flag outside the joined workers.
+    std::atomic_ref<bool> failed(m_bMatrixError);
+    for (int i = first; i < last && !isCancelled() && !failed.load(); ++i)
+    {
+        m_Panel3[i].doubletPotentialBatch(m_Panel3, i, blocks);
+        FL5_OBSERVE(if (counts.values) counts.values->potentialPairs += panels;)
+        for (int j = 0; j < panels; ++j)
+        {
+            if (!std::all_of(blocks[j].begin(), blocks[j].end(),
+                             [](double value) { return std::isfinite(value); }))
+            {
+                failed.store(true);
+                traceStdLog(std::format("Nonfinite batched doublet block ({}, {}).", i, j));
+                return;
+            }
+            for (int k = 0; k < 3; ++k)
+            {
+                auto *row = m_aijd.data() + std::size_t(3*i+k) * order + 3*j;
+                std::copy_n(blocks[j].data() + 3*k, 3, row);
+            }
+        }
+    }
+}
+
+/**
+ * @stage{matrix_block}
+ * Build three matrix rows per receiving triangle. The reference path selects potential for thick Dirichlet panels and normal velocity for thin or Neumann panels.
+ */
+void P3LinAnalysis::makeMatrixBlock(int iBlock)
+{
+    if (m_bBatchedDoubletPotential)
+    {
+        makeBatchedPotentialBlock(iBlock);
+        return;
+    }
+    FL5_OBSERVE(
+        researchprofile::MatrixBlockCounts counts;
+        const bool capturePairs = researchprofile::kernelPairs() && s_bDoublePrecision
+            && nPanels() <= 5120;
+        const int rowStride = (nPanels() + 79) / 80;
+    )
     int N = nPanels()*3;
     double sp[]={0,0,0,0,0,0,0,0,0};
     // for each panel
@@ -73,6 +146,7 @@ void P3LinAnalysis::makeMatrixBlock(int iBlock)
     for(int i3=iStart; i3<iMax; i3++)
     {
         Panel3 const &p3i = m_Panel3.at(i3);
+        FL5_OBSERVE(const bool sampleRow = capturePairs && i3 % rowStride == 0;)
 
         for(int k3=0; k3<nPanels(); k3++)
         {
@@ -86,6 +160,13 @@ void P3LinAnalysis::makeMatrixBlock(int iBlock)
             else
             {
                 FL5_OBSERVE(if (counts.values) ++counts.values->potentialPairs;)
+                FL5_OBSERVE(
+                    if (sampleRow && researchprofile::selectedPair(i3, k3, nPanels())) {
+                        researchprofile::PairSample sample;
+                        p3i.scalarProductDoubletPotential(p3k, i3==k3, sp);
+                        sample.write("doublet_potential", i3, k3, p3i, p3k, sp, 9);
+                    } else
+                )
                 p3i.scalarProductDoubletPotential(p3k, i3==k3, sp);
             }
 
@@ -540,6 +621,8 @@ void P3LinAnalysis::sourceToRHS(std::vector<double> const &sigma, std::vector<do
  * Also used to make the Cp coefficients for each aoa.
  * Unlike in uniform methods, vVelocity vectors are in
  * __global__ coordinates because there are no reference frames at the nodes.
+ * @stage{unit_panel_velocities}
+ * Reconstruct local velocity responses from the solved nodal doublet strengths and map them onto the panel mesh.
  */
 void P3LinAnalysis::makeLocalVelocities(std::vector<double> const &uRHS, const std::vector<double> &vRHS, const std::vector<double> &wRHS,
                                         std::vector<Vector3d> &uVLocal, std::vector<Vector3d> &vVLocal, std::vector<Vector3d> &wVLocal, Vector3d const &) const
@@ -767,6 +850,10 @@ void P3LinAnalysis::makeNodeDoubletSurfaceVelocity(int iNode, std::vector<double
  *
  * UNLIKE IN UNIFORM METHODS, CALCULATIONS ARE MADE IN GLOBAL COORDINATES
  * VLOCAL IS IN GLOBAL COORDINATES
+ * @stage{pressure_coefficients}
+ * For a thick inviscid surface, pressure follows the tangential speed relative to the freestream.
+ * \f[ C_p = 1 - \frac{|V_t|^2}{V_\infty^2} \f]
+ * The thin-surface path reports a pressure jump.
  */
 void P3LinAnalysis::computeOnBodyCp(const double VFreeStream, const std::vector<Vector3d> &VInf, std::vector<Vector3d> const &VGLOBAL, std::vector<double>&Cp) const
 {
@@ -821,8 +908,17 @@ void P3LinAnalysis::computeOnBodyCp(const double VFreeStream, const std::vector<
 }
 
 
+/**
+ * @stage{rhs_block}
+ * Accumulate source influence for the thick TriLinear right-hand side. On thin panels the prescribed unit flow enters through the normal-velocity condition.
+ */
 void P3LinAnalysis::makeUnitRHSBlock(int iBlock)
 {
+    FL5_OBSERVE(
+        const bool capturePairs = researchprofile::kernelPairs() && s_bDoublePrecision
+            && nPanels() <= 5120;
+        const int rowStride = (nPanels() + 79) / 80;
+    )
     int blockSize = int(nPanels()/m_nBlocks) +1;
     int iStart = iBlock*blockSize;
     int maxRows = nPanels();
@@ -841,6 +937,7 @@ void P3LinAnalysis::makeUnitRHSBlock(int iBlock)
     for(int i3=iStart; i3<iMax; i3++)
     {
         Panel3 const &p3i = m_Panel3.at(i3);
+        FL5_OBSERVE(const bool sampleRow = capturePairs && i3 % rowStride == 0;)
         leverarm_i3.set(p3i.CoG()-m_pPolar3d->CoG());
 
         int row = 3*i3;
@@ -885,6 +982,13 @@ void P3LinAnalysis::makeUnitRHSBlock(int iBlock)
                 }
                 else
                 {
+                    FL5_OBSERVE(
+                        if (sampleRow && researchprofile::selectedPair(i3, k3, nPanels())) {
+                            researchprofile::PairSample sample;
+                            p3i.scalarProductSourcePotential(p3k, i3==k3, SP);
+                            sample.write("source_potential", i3, k3, p3i, p3k, SP, 3);
+                        } else
+                    )
                     p3i.scalarProductSourcePotential(p3k, i3==k3, SP);
                 }
 

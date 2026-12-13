@@ -137,6 +137,10 @@ void PlaneTask::setT8OppList(std::vector<T8Opp> const &ranges)
 }
 
 
+/**
+ * @stage{initialize_task}
+ * Prepare panel geometry, connectivity, analysis storage, and operating conditions.
+ */
 bool PlaneTask::initializeTask()
 {
     FL5_SCOPE("initialize_task");
@@ -301,7 +305,9 @@ bool PlaneTask::initializeTask()
         {
             // make the node normals on the fly
             // node normals are required to compute local Cp coefficients at nodes
-            m_pP3A = new P3LinAnalysis;
+            auto *analysis = new P3LinAnalysis;
+            analysis->setBatchedDoubletPotential(m_bBatchedDoubletPotential);
+            m_pP3A = analysis;
             m_pPA = m_pP3A;
         }
     }
@@ -2160,6 +2166,10 @@ bool PlaneTask::computeStability(PlaneOpp *pPOpp, bool bOutput)
 }
 
 
+/**
+ * @stage{operating_point}
+ * Combine elementary solutions for the requested flow direction, reconstruct velocities, then compute pressure and forces.
+ */
 bool PlaneTask::T123458Loop()
 {
     FL5_SCOPE("fixed_geometry_analysis");
@@ -2300,6 +2310,7 @@ bool PlaneTask::T123458Loop()
             m_pPA->m_vVLocal = vVLocal;
             m_pPA->m_wVLocal = wVLocal);
         FL5_TIMED("surface_velocity", m_pPA->combineLocalVelocities(m_Alpha, m_Beta, VLocal));
+        FL5_OBSERVE(researchprofile::referenceVelocity(VLocal);)
         FL5_TIMED("pressure_coefficients", m_pPA->computeOnBodyCp(1.0, VInf, VLocal, m_pPA->m_Cp));
         FL5_OBSERVE(researchprofile::array("pressure_coefficients", m_pPA->m_Cp.data(), m_pPA->m_Cp.size(), 1);)
         if (isCancelled()) return true;
@@ -2678,6 +2689,8 @@ void PlaneTask::setControlPositions(PlaneXfl const *pPlaneXfl, PlanePolar const 
  * The method run() is redefined explicitely in the derived class,
  * because the script will not run asynchronously
  * on the abstract base class's method
+ * @stage{plane_task}
+ * Run the configured aerodynamic task, from mesh initialization through the requested operating points.
  */
 void PlaneTask::run()
 {
@@ -3210,6 +3223,12 @@ void PlaneTask::getVelocityVector(Vector3d const &C, double coreradius, bool bMu
 }
 
 
+/**
+ * @stage{linear_solution}
+ * Assemble and solve the dense influence system for the elementary right-hand sides.
+ * \f[ A X = B \f]
+ * The wake contribution is applied before factorization. The elementary solutions are reused across operating points.
+ */
 bool PlaneTask::setLinearSolution()
 {
     FL5_SCOPE("linear_solution");
@@ -3284,6 +3303,10 @@ bool PlaneTask::setLinearSolution()
 
     if(!m_bQuietDiagnostics) traceStdLog("   Back-substituting RHS...");
     m_pPA->backSubUnitRHS(m_pPA->m_uRHS.data(), m_pPA->m_vRHS.data(), m_pPA->m_wRHS.data(), m_pPA->m_pRHS.data(), m_pPA->m_qRHS.data(), m_pPA->m_rRHS.data());
+    FL5_OBSERVE(
+        if (researchprofile::kernelReference())
+            researchprofile::array("unit_solution_x", m_pPA->m_uRHS.data(), m_pPA->m_uRHS.size(), 1);
+    )
 
     if(!m_bQuietDiagnostics)
     {

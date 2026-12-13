@@ -24,6 +24,7 @@ QJsonObject simulation_summary(
     double matrix_memory_mib,
     const std::string &mesh_hash,
     bool quiet_solver,
+    bool batched_doublet,
     const PlaneOpp &opp,
     double pressure_export_seconds,
     double mesh_export_seconds,
@@ -45,6 +46,7 @@ QJsonObject simulation_summary(
     };
     return {
         {"schema_version", 1},
+        {"potential_backend", batched_doublet ? "cpu-batched" : "reference"},
         {"aerodynamics", QJsonObject{{"cl", opp.aeroForces().CL()}, {"cdi", opp.aeroForces().CDi()}}},
         {"solver_seconds", solver_seconds},
         {"pressure_export_seconds", pressure_export_seconds},
@@ -60,14 +62,31 @@ QJsonObject simulation_summary(
 
 } // namespace
 
+/**
+ * @stage{sphere_driver}
+ * Build the solver mesh, configure the operating point, run the solver and export pressure and geometry.
+ * @stage{wing_driver}
+ * The same simulation path handles the rectangular wing and the sphere.
+ */
 QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
                            const AnalysisOptions &analysis_options,
                            const ExecutionOptions &execution,
                            const std::filesystem::path &output)
 {
+    if (analysis_options.batched_doublet &&
+        (thin_surfaces || analysis_options.method != xfl::TRILINEAR))
+        throw std::runtime_error("cpu-batched requires a thick TriLinear sphere");
     FL5_TIMED("prepare_plane", plane.makePlane(!thin_surfaces, false, true));
     const std::string mesh_hash = flow5_research::compute_trimesh_hash(plane.triMesh());
     const int actual_triangles = plane.triMesh().nPanels();
+    FL5_OBSERVE(
+        if (researchprofile::kernelPairs()) {
+            const int limit = researchprofile::kernelReference() ? 80 : 5120;
+            if (thin_surfaces || analysis_options.method != xfl::TRILINEAR ||
+                actual_triangles < 1 || actual_triangles > limit)
+                throw std::runtime_error("Capture requires a thick TriLinear case within the panel limit");
+        }
+    )
 
     PlanePolar *polar = nullptr;
     {
@@ -102,6 +121,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         task.setQuietDiagnostics(execution.quiet);
         task.setKeepOpps(true);
         task.setObjects(&plane, polar);
+        task.setBatchedDoubletPotential(analysis_options.batched_doublet);
         task.setComputeDerivatives(false);
         task.setOppList({analysis_options.alpha});
     }
@@ -152,6 +172,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         matrix_memory_mib,
         mesh_hash,
         execution.quiet,
+        analysis_options.batched_doublet,
         *opp,
         std::chrono::duration<double>(pressure_end - pressure_start).count(),
         std::chrono::duration<double>(mesh_end - mesh_start).count(),

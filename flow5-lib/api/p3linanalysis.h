@@ -37,6 +37,8 @@ class FL5LIB_EXPORT P3LinAnalysis : public P3Analysis
         bool isTriUniMethod() const override {return false;}
         bool isTriLinMethod() const override {return true;}
 
+        void setBatchedDoubletPotential(bool enabled) {m_bBatchedDoubletPotential = enabled;}
+        void makeInfluenceMatrix() override;
         void makeSourceInfluenceMatrix();
         void sourceToRHS(const std::vector<double> &sigma, std::vector<double> &RHS);
 
@@ -63,6 +65,10 @@ class FL5LIB_EXPORT P3LinAnalysis : public P3Analysis
         bool scalarProductWake(const Panel3 &panel0, int iWake, double *scalarLeft, double *scalarRight) const;
 
         void testResults(double alpha, double beta, double QInf) const override;
+
+    private:
+        bool m_bBatchedDoubletPotential = false;
+        void makeBatchedPotentialBlock(int iBlock);
 
     protected:
         std::vector<float> m_bijf;    /**< the source influence matrix in single precision */

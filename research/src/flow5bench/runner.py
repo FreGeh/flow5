@@ -5,6 +5,7 @@ import json
 import math
 import os
 import platform
+import re
 import shutil
 import subprocess
 from dataclasses import asdict
@@ -15,6 +16,7 @@ from time import perf_counter
 from typing import Any, BinaryIO
 from uuid import uuid4
 
+import numpy as np
 import pyvista as pv
 
 from .build_identity import sha256, verify_build
@@ -22,6 +24,7 @@ from .config import CaseSpec, Config, Mesh, RunSpec
 from .native import write_inputs
 from .parsing import parse_log, read_panel_cp
 from .profile import Capture, Mode, read_profile
+from .reference import analyze_reference, kernel_pairs
 from .sphere import compare_sphere
 from .wing import validate_wing
 
@@ -85,10 +88,25 @@ def run_case(
     capture: Capture | None = None,
     quiet_solver: bool = True,
     blas_threads: int | None = None,
+    profile_counters: bool | None = None,
+    profile_array_stats: bool | None = None,
+    profile_depth: int | None = None,
+    profile_stages: tuple[str, ...] = (),
 ) -> Path:
     case = _resolve_case(spec)
     if blas_threads is not None and blas_threads < 1:
         raise ValueError("BLAS thread limit must be positive")
+    if instrument == "off" and (
+        profile_counters is not None
+        or profile_array_stats is not None
+        or profile_depth is not None
+        or profile_stages
+    ):
+        raise ValueError("Profile controls require timing, statistics or trace mode")
+    if profile_depth is not None and not 0 <= profile_depth <= 100:
+        raise ValueError("Profile depth must be between 0 and 100")
+    if any(not re.fullmatch(r"[a-z][a-z0-9_.-]*", stage) for stage in profile_stages):
+        raise ValueError("Profile stage filters must be literal stage IDs")
     if (instrument == "trace") != (capture is not None):
         raise ValueError("Trace mode requires one --capture selection")
     if (
@@ -97,6 +115,25 @@ def run_case(
         and case.mesh.target_triangles > 80
     ):
         raise ValueError("Full matrix capture is limited to at most 80 triangles")
+
+    if capture == "kernel_reference" and (
+        case.geometry.kind != "sphere"
+        or case.analysis.method != "linear"
+        or case.mesh.sizing_mode != "exact"
+        or case.mesh.target_triangles > 80
+    ):
+        raise ValueError(
+            "Kernel reference requires an exact TriLinear sphere of at most 80 panels"
+        )
+
+    if capture == "kernel_pairs" and (
+        case.geometry.kind != "sphere"
+        or case.analysis.method != "linear"
+        or case.mesh.target_triangles > 5120
+    ):
+        raise ValueError(
+            "Kernel pairs require a TriLinear sphere of at most 5120 panels"
+        )
 
     mesh: Mesh | None = None
     if case.geometry.kind == "sphere" and case.geometry.source == "fixture":
@@ -128,7 +165,19 @@ def run_case(
         "family": family,
         "precision": "double",
         "requested_blas_threads": blas_threads,
-        "instrumentation": {"mode": instrument, "capture": capture},
+        "potential_backend": case.analysis.potential_backend,
+        "instrumentation": {
+            "mode": instrument,
+            "capture": capture,
+            "max_depth": profile_depth,
+            "stages": list(profile_stages),
+            "counters": profile_counters
+            if profile_counters is not None
+            else instrument in {"statistics", "trace"},
+            "array_statistics": profile_array_stats
+            if profile_array_stats is not None
+            else instrument in {"statistics", "trace"},
+        },
         "quiet_solver": quiet_solver,
         "center": list(center) if center is not None else None,
         "status": "running",
@@ -211,11 +260,14 @@ def run_case(
                     str(raw),
                 ]
             )
+            command.extend(["--potential-backend", case.analysis.potential_backend])
             if blas_threads is not None:
                 command.extend(["--blas-threads", str(blas_threads)])
             if quiet_solver:
                 command.append("--quiet")
         else:
+            if case.analysis.potential_backend != "reference":
+                raise ValueError("cpu-batched requires the native benchmark driver")
             assert mesh is not None
             legacy_spec = RunSpec(
                 case.mesh.target_triangles,
@@ -238,6 +290,7 @@ def run_case(
             inputs / "spec.json",
             {
                 **case.to_legacy_spec_dict(),
+                "potential_backend": case.analysis.potential_backend,
                 "geometry": asdict(case.geometry),
                 "mesh_policy": asdict(case.mesh),
             },
@@ -250,6 +303,10 @@ def run_case(
             "FLOW5_PROFILE",
             "FLOW5_PROFILE_MODE",
             "FLOW5_CAPTURE",
+            "FLOW5_PROFILE_COUNTERS",
+            "FLOW5_PROFILE_ARRAY_STATS",
+            "FLOW5_PROFILE_DEPTH",
+            "FLOW5_PROFILE_STAGES",
             "LD_PRELOAD",
             "LD_AUDIT",
         ):
@@ -259,6 +316,14 @@ def run_case(
             env.update(FLOW5_PROFILE=str(profile), FLOW5_PROFILE_MODE=instrument)
             if capture:
                 env["FLOW5_CAPTURE"] = capture
+            if profile_counters is not None:
+                env["FLOW5_PROFILE_COUNTERS"] = str(int(profile_counters))
+            if profile_array_stats is not None:
+                env["FLOW5_PROFILE_ARRAY_STATS"] = str(int(profile_array_stats))
+            if profile_depth is not None:
+                env["FLOW5_PROFILE_DEPTH"] = str(profile_depth)
+            if profile_stages:
+                env["FLOW5_PROFILE_STAGES"] = ",".join(profile_stages)
         env["LD_LIBRARY_PATH"] = os.pathsep.join(
             [
                 *(str(path) for path in config.library_dirs),
@@ -338,15 +403,20 @@ def run_case(
         if returncode:
             raise subprocess.CalledProcessError(returncode, command)
 
+        observations = []
         if instrument != "off":
             if not profile.is_file():
                 raise ValueError(
                     "Solver produced no profile. Select a profiling-enabled flow5 build."
                 )
             observations = read_profile(profile, instrument)
-            if capture and not any(
-                record.get("name") == capture and "file" in record
-                for record in observations
+            if (
+                capture
+                and capture not in {"kernel_reference", "kernel_pairs"}
+                and not any(
+                    record.get("name") == capture and "file" in record
+                    for record in observations
+                )
             ):
                 raise ValueError(f"Requested capture unavailable: {capture}")
 
@@ -366,6 +436,11 @@ def run_case(
             if field in driver_summary:
                 manifest[field] = driver_summary[field]
         if driver_mode:
+            if (
+                driver_summary.get("potential_backend")
+                != case.analysis.potential_backend
+            ):
+                raise ValueError("Driver used a different doublet potential backend")
             numerical = driver_summary.get("numerical_settings")
             if not isinstance(numerical, dict):
                 raise ValueError("Driver summary lacks effective numerical settings")
@@ -493,8 +568,27 @@ def run_case(
             raise ValueError(
                 f"{case.geometry.kind.capitalize()} validation unavailable: {manifest['comparison_unavailable']}"
             )
+        if capture == "kernel_reference":
+            reference, checks = analyze_reference(
+                raw,
+                observations,
+                actual_triangles,
+                driver_summary["numerical_settings"],
+            )
+            write_json(results / "kernel_pairs.json", reference)
+            write_json(results / "system_replay.json", checks)
+        elif capture == "kernel_pairs":
+            samples = kernel_pairs(
+                observations, actual_triangles, driver_summary["numerical_settings"]
+            )
+            write_json(results / "kernel_pairs.json", samples)
         manifest["status"] = "succeeded"
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (
+        OSError,
+        ValueError,
+        np.linalg.LinAlgError,
+        subprocess.SubprocessError,
+    ) as error:
         manifest.update(status="failed", error=str(error))
         raise RuntimeError(f"{directory}: {error}") from error
     finally:

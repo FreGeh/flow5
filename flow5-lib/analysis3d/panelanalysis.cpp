@@ -210,6 +210,10 @@ void PanelAnalysis::releasePanelArrays()
 
 /**
  * Solves the linear system for the unit RHS, using LU decomposition
+ * @stage{lu_factorization}
+ * Factor the assembled matrix in place. Dense LU has cubic leading-order cost in the system dimension.
+ * \f[ P A_{\mathrm{storage}} = L U \f]
+ * Fortran LAPACK interprets the row-major buffer as the transpose of the mathematical system.
  */
 bool PanelAnalysis::LUfactorize()
 {
@@ -227,7 +231,7 @@ bool PanelAnalysis::LUfactorize()
     m_ipiv.resize(matSize());
     lapack_int info = -1;
     FL5_OBSERVE(
-        if (researchprofile::statistics())
+        if (researchprofile::observeArrays())
         {
             FL5_SCOPE("matrix_observation");
             if (s_bDoublePrecision) researchprofile::array("matrix_before_lu", m_aijd.data(), n, n);
@@ -260,6 +264,8 @@ bool PanelAnalysis::LUfactorize()
 
 /**
 * Solves the linear system for the unit RHS, using LU decomposition
+ * @stage{back_substitution}
+ * Solve the elementary right-hand sides using the existing factors and pivots. GETRS uses a transpose solve to account for the storage convention.
 */
 void PanelAnalysis::backSubUnitRHS(double *uRHS, double *vRHS, double *wRHS, double *pRHS, double *qRHS, double *rRHS)
 {
@@ -490,6 +496,10 @@ void PanelAnalysis::combineUnitRHS(std::vector<double> &RHS, Vector3d const &VIn
 }
 
 
+/**
+ * @stage{unit_rhs}
+ * Build the elementary translational and rotational right-hand sides. Thick Dirichlet panels integrate source influence. Thin panels use the normal component of the unit flow.
+ */
 void PanelAnalysis::makeUnitRHSVectors()
 {   
     bool bMultiThread = true;
@@ -505,8 +515,9 @@ void PanelAnalysis::makeUnitRHSVectors()
             if (researchprofile::enabled())
             {
                 const auto parent = researchprofile::current();
-                threads.emplace_back([this, iBlock, parent] {
-                    researchprofile::Scope worker("rhs_block", parent);
+                const auto depth = researchprofile::currentDepth() + 1;
+                threads.emplace_back([this, iBlock, parent, depth] {
+                    researchprofile::Scope worker("rhs_block", parent, depth);
                     makeUnitRHSBlock(iBlock);
                 });
                 continue;
@@ -569,6 +580,8 @@ void PanelAnalysis::makeRHS(const std::vector<Vector3d> &VField, std::vector<dou
  *    - add the wake's doublet contribution to the matrix
  *    - add the difference in potential at the trailing edge panels to the RHS
  * Only a flat wake is considered. Wake roll-up has been tested but did not prove robust enough for implementation.
+ * @stage{wake_contribution}
+ * Add the wake influence to the assembled matrix using the trailing-edge coupling. Its cost depends on the geometry and wake discretization.
  */
 void PanelAnalysis::addWakeContribution()
 {
@@ -598,8 +611,9 @@ void PanelAnalysis::makeWakeContribution()
             if (researchprofile::enabled())
             {
                 const auto parent = researchprofile::current();
-                threads.emplace_back([this, iBlock, parent] {
-                    researchprofile::Scope worker("wake_block", parent);
+                const auto depth = researchprofile::currentDepth() + 1;
+                threads.emplace_back([this, iBlock, parent, depth] {
+                    researchprofile::Scope worker("wake_block", parent, depth);
                     makeWakeMatrixBlock(iBlock);
                 });
                 continue;

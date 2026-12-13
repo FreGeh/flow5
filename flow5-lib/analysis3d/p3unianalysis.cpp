@@ -57,6 +57,10 @@ P3UniAnalysis::P3UniAnalysis() : P3Analysis()
 }
 
 
+/**
+ * @stage{matrix_block}
+ * Assemble one row per constant-strength triangular panel. The flow boundary condition determines which influence operator contributes.
+ */
 void P3UniAnalysis::makeMatrixBlock(int iBlock)
 {
     int N = nPanels();
@@ -691,6 +695,8 @@ void P3UniAnalysis::checkThinSurfaceSolution()
  * @brief Calculates the Cp coefficients at the panel nodes, whether the analysis was of the uniform or linear type.
  * Assumes that the unit velocity vectors induced by doublet densities at the panel nodes have been calculated at
  * the previous stage.
+ * @stage{pressure_coefficients}
+ * Compute surface pressure for the constant-strength triangular formulation from the reconstructed panel velocity.
  */
 void P3UniAnalysis::computeOnBodyCp(const double VFreeStream, std::vector<Vector3d> const &VInf,
                                     std::vector<Vector3d> const &VLocal, std::vector<double>&Cp) const

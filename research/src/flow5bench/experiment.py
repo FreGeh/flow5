@@ -10,6 +10,7 @@ from .config import (
     Config,
     MeshPolicy,
     MeshPolicyKind,
+    PotentialBackend,
     Source,
     SphereGeometry,
     WingGeometry,
@@ -81,12 +82,14 @@ def resolve_case_spec(
     speed: float,
     alpha: float,
     threads: int,
+    potential_backend: PotentialBackend = "reference",
 ) -> CaseSpec:
     analysis = AnalysisConfig(
         method="linear" if method is PanelMethod.linear else "uniform",
         speed=speed,
         alpha=alpha,
         threads=threads,
+        potential_backend=potential_backend,
     )
     if benchmark is Benchmark.wing:
         if (
@@ -148,6 +151,7 @@ def resolve_sweep_specs(
     speeds: list[float] | None,
     alphas: list[float] | None,
     threads: list[int] | None,
+    potential_backend: PotentialBackend = "reference",
 ) -> list[CaseSpec]:
     specs = [
         resolve_case_spec(
@@ -162,6 +166,7 @@ def resolve_sweep_specs(
             speed=velocity,
             alpha=angle,
             threads=limit,
+            potential_backend=potential_backend,
         )
         for count, model, velocity, angle, limit in product(
             counts,

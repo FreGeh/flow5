@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 Method = Literal["linear", "uniform"]
+PotentialBackend = Literal["reference", "cpu-batched"]
 Source = Literal["fixture", "generated"]
 MeshPolicyKind = Literal["fixture", "gmsh", "icosahedral", "structured"]
 SizingMode = Literal["exact", "approximate"]
@@ -89,8 +90,13 @@ class AnalysisConfig:
     speed: float = 20.0
     alpha: float = 0.0
     threads: int = 1
+    potential_backend: PotentialBackend = "reference"
 
     def __post_init__(self):
+        if self.potential_backend not in {"reference", "cpu-batched"}:
+            raise ValueError(
+                f"Unknown doublet potential backend: {self.potential_backend}"
+            )
         if self.threads < 1:
             raise ValueError("Panel count and thread limit must be positive")
         if (
@@ -110,6 +116,10 @@ class CaseSpec:
     analysis: AnalysisConfig
 
     def __post_init__(self):
+        if self.analysis.potential_backend == "cpu-batched" and (
+            self.geometry.kind != "sphere" or self.analysis.method != "linear"
+        ):
+            raise ValueError("cpu-batched requires a thick TriLinear sphere")
         if (self.geometry.kind == "wing") != (self.mesh.policy == "structured"):
             raise ValueError("Wing requires the structured mesh policy")
         if (self.geometry.source == "fixture") != (self.mesh.policy == "fixture"):
@@ -137,6 +147,7 @@ class RunSpec:
     speed: float = 20
     alpha: float = 0
     threads: int = 1
+    potential_backend: PotentialBackend = "reference"
 
     def __post_init__(self):
         if min(self.panels, self.threads) < 1:
@@ -173,6 +184,7 @@ class RunSpec:
                 speed=self.speed,
                 alpha=self.alpha,
                 threads=self.threads,
+                potential_backend=self.potential_backend,
             ),
         )
 

@@ -83,6 +83,75 @@ The following wing runs used the compiled-out build, one assembly worker, one BL
 
 At each resolution and for both methods, the magnitude of zero-angle lift and the sum of the ±5° lift coefficients were below 0.0001. Induced drag at ±5° agreed within 0.1% and remained positive. The 288-to-512-panel lift change at +5° was smaller than the 128-to-288-panel change for both methods. This checks symmetry and refinement consistency for the selected wing. An independent coefficient reference and an asymptotic convergence rate remain unestablished.
 
+## P2 kernel replay
+
+The 80-panel TriLinear fixture supplied a 240 × 240 FP64 system. Every sampled doublet block matched its row-major matrix entries exactly. Replaying all 400 doublet blocks and 400 source blocks per dataset through the compiled-out production kernels also matched the captured outputs exactly. The standalone contraction matched within a maximum absolute error of 8.33 × 10⁻¹⁷ for 80 panels and 1.04 × 10⁻¹⁷ for 1,280 panels.
+
+| Unit-x system metric | Result |
+|---|---:|
+| Flow5 normalized infinity-norm backward error | 1.19 × 10⁻¹⁶ |
+| Independent NumPy backward error | 2.78 × 10⁻¹⁶ |
+| Relative solution difference, 2-norm | 1.30 × 10⁻¹⁵ |
+| Matrix condition number, 2-norm | 9.15 |
+
+The 80-panel set contained 560 self quadrature evaluations and 2,240 Nintcheu–Fata doublet evaluations. The 1,280-panel set contained 560 self, 2,030 Nintcheu–Fata and 210 far-field doublet evaluations. The source RHS path calls the N4023 source-potential kernel. Its larger set contained 560 in-plane, 2,030 off-plane and 210 far-field evaluations. Targeted checks separately exercise the coplanar and near-plane doublet behavior, both analytical doublet modes, and the far-field thresholds.
+
+The measurements below are medians of five randomly interleaved repetitions on the P0 host with GCC 15.2, Google Benchmark 1.9.4 and the compiled-out build. CPU time is expressed per interaction, including the benchmark iteration's dispatch and output barrier. The contraction measurement starts after precomputing weights and potentials, so it excludes point transformation and potential evaluation.
+
+| Sphere panels | Kernel | Single pair, ns | Batch of 64, ns/pair | Batch CV |
+|---:|---|---:|---:|---:|
+| 80 | doublet potential | 1746.4 | 1760.9 | 1.31% |
+| 80 | source potential | 599.7 | 597.9 | 1.21% |
+| 80 | outer quadrature | 22.5 | 22.6 | 0.51% |
+| 1,280 | doublet potential | 1601.7 | 1605.4 | 0.72% |
+| 1,280 | source potential | 547.1 | 547.3 | 0.76% |
+| 1,280 | outer quadrature | 22.7 | 22.4 | 1.16% |
+
+These timings describe the selected interaction sets. In particular, sampling one self pair per receiving row overrepresents self interactions relative to a full dense assembly. The outer contraction is small in these CPU measurements. End-to-end accelerator comparisons will need to include potential evaluation, preparation, batching and data movement.
+
+Use the [standalone benchmark commands](../README.md#standalone-kernel-benchmarks) to reproduce the captures and timing JSON.
+
+## P3 CPU-batched doublet potential
+
+The 80-panel, 5° TriLinear diagnostic compared both backends using the same mesh and elementary RHS. The batched matrix relative Frobenius difference was `1.022e-16`. Applying the batched solution to the **reference** matrix and RHS gave a normalized infinity-norm backward error of `1.190e-16`. The maximum absolute nodal pressure difference was `8.882e-16`.
+
+The standalone test compared all nine entries of each batched block to the reference CPU implementation on 400 captured pairs from the 80-panel sphere. Both isolated row timings used the same five emitters per row, with five randomly interleaved repetitions.
+
+| Isolated row strategy | Median CPU time per pair, ns |
+|---|---:|
+| reference | 1736.4 |
+| batched | 1638.7 |
+
+Full-solver timings used the compiled-out build, 20 m/s at 5°, one flow5 worker and one OpenBLAS thread, and quiet logging. Four fresh processes per backend ran in alternating order at each size.
+
+| Panels | Backend | Solver median [min–max], s | Process median, s | Largest exported Cp difference |
+|---:|---|---:|---:|---:|
+| 320 | reference | 0.3129 [0.3101–0.3188] | 0.7630 | 0 |
+| 320 | cpu-batched | 0.3022 [0.3019–0.3044] | 0.7568 | 0 |
+| 1,280 | reference | 3.9988 [3.9680–4.0326] | 4.4778 | 0 |
+| 1,280 | cpu-batched | 3.7601 [3.7294–3.8053] | 4.2349 | 0 |
+
+The observations are for the CPU implementations on the P0 host. The full-solver result includes the source RHS, factorization and postprocessing costs. The [local timing observations](../runs/p3-backend-observations.csv) retain individual timings and run IDs.
+
+## P4 report verification
+
+Generated offline reports for the reference and batched 80-panel sphere, the 128-panel lifting wing, a compiled-out baseline, and a saved pre-P4 run. Tested both desktop and narrow viewport layouts in Chromium with network access disabled. The Doxygen XML check recovered the upstream Carley integral formulas and the TriLinear block equation from C++ comments. Changing a source formula in the test changed the rendered report, and a tampered snapshot produced an explicit source warning.
+
+Perfetto Trace Processor v59.1 imported the reference sphere trace with 51 slices, seven tracks and six worker flow links. The independent timeline tracks come from the profiler's logical lane IDs. Hardware event collection was unavailable under the host's Linux perf permissions.
+
+### Timing spot check
+
+The reference 320-panel sphere ran at 20 m/s and 0° with one assembly worker, one OpenBLAS thread and quiet logging. Five repetitions per mode ran in rotated order. All pressure comparison CSVs matched. Times below are solver elapsed time in seconds.
+
+| Mode | P4 median [min–max], s | Historical P0 median, s |
+|---|---:|---:|
+| Compiled out | 0.3178 [0.3156–0.3181] | 0.3194 |
+| Profile build, off | 0.3203 [0.3117–0.3225] | 0.3195 |
+| Timing | 0.3191 [0.3122–0.3234] | 0.3203 |
+| Statistics | 0.3279 [0.3224–0.3323] | 0.3256 |
+
+In the P4 session the timing median lay within the profile-off run range. Statistics were about 2.4% higher by median than profile-off in that session. The P0 observations came from a separate session and an earlier source revision, so differences between columns cannot isolate source-location overhead. Report generation runs after the simulation and outside the solver and process timers. The [local timing observations](../runs/p4-mode-overhead.csv) include the individual timings and run IDs.
+
 ## Historical measurements
 
 The observations below predate P0. The historical process times used timeout polling and the instrumented runs enabled diagnostic logging.

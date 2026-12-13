@@ -382,6 +382,7 @@ void Panel3::sourceQuadratureVelocity(Vector3d ptGlobal, Vector3d &V) const
  * @param Pt the field point where the influence is calculated, in local coordinates
  * @param bSelf true if the Pt lies in the triangle's plane
  * @return the value of the integral at point Pt
+ * @stage{matrix_block}
  */
 void Panel3::computeMCIntegrals(const Vector3d &FieldPtGlobal, bool bInPlane, double *G1, double *G3, double *G5, bool bGradients)const
 {
@@ -1681,11 +1682,14 @@ void Panel3::sourceN4023Potential(Vector3d const &C, bool , double &phi, double 
 
     if(pjk> s_RFF*m_MaxSize)
     {
+        FL5_OBSERVE(researchprofile::branch("far", C.x, C.y, C.z);)
         // use far-field formula
         phi = -m_Area /pjk;
         return;
     }
 
+    FL5_OBSERVE(researchprofile::branch(
+        fabs(PN)<INPLANEPRECISION ? "n4023_in_plane" : "n4023_off_plane", C.x, C.y, C.z);)
     for (int i=0; i<3; i++)
     {
         a.x  = C.x - m_S[i].x;
@@ -2024,6 +2028,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
     if(bSelf)
     {
         FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->self;)
+        FL5_OBSERVE(researchprofile::branch("self", ptGlobal.x, ptGlobal.y, ptGlobal.z);)
         // Potential is undefined on the panel itself
         // Value is evaluated on the internal face, i.e. opposite the Normal
         // to be consistent with the INTERNAL Dirichlet BC
@@ -2037,6 +2042,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
     if(fabs(Ptl.z)<INPLANEPRECISION)
     {
         FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->coplanar;)
+        FL5_OBSERVE(researchprofile::branch("coplanar", ptGlobal.x, ptGlobal.y, ptGlobal.z);)
         // the doublet potential is zero in the panel's plane outside the panel
         phi[0] = phi[1] = phi[2] = 0.0;
         return;
@@ -2045,6 +2051,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
     if(bUseRFF && r>s_RFF*m_MaxSize)
     {
         FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->far;)
+        FL5_OBSERVE(researchprofile::branch("far", ptGlobal.x, ptGlobal.y, ptGlobal.z);)
         phi[0]=phi[1]=phi[2] = -Ptl.z/r/r/r *m_Area/3.0;
         return;
     }
@@ -2055,6 +2062,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
     if(s_bUseNintcheuFata)
     {
         FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->nf;)
+        FL5_OBSERVE(researchprofile::branch("nf", ptGlobal.x, ptGlobal.y, ptGlobal.z);)
         // use S. Nintcheu Fata's method
         // In-Plane Potential has been addressed above
 
@@ -2069,6 +2077,7 @@ void Panel3::doubletBasisPotential(Vector3d const &ptGlobal, bool bSelf, double 
     else
     {
         FL5_OBSERVE(if (auto *counts = researchprofile::activeKernelCounts()) ++counts->mc;)
+        FL5_OBSERVE(researchprofile::branch("mc", ptGlobal.x, ptGlobal.y, ptGlobal.z);)
         computeMCIntegrals(ptGlobal, false, nullptr, G3, nullptr, false);
     }
 
@@ -2314,6 +2323,8 @@ bool Panel3::intersect(Vector3d const &A, Vector3d const &U, Vector3d &I) const
 /**
  * Returns the scalar product of the potential induced by the uniform source density
  * on the sourcepanel with the basis functions of this panel.
+ * @stage{rhs_block}
+ * Integrate the N4023 source potential against the receiving linear basis using Gaussian quadrature.
  */
 void Panel3::scalarProductSourcePotential(const Panel3 &SourcePanel, bool bSelf, double *sp) const
 {
@@ -2389,6 +2400,10 @@ void Panel3::scalarProductSourceVelocity(Panel3 const &SourcePanel, bool bSelf, 
 /**
  * Returns the scalar product of the basis functions of pDoubletPanel with the basis functions
  * of this panel using Gaussian quadrature.
+ * @stage{matrix_block}
+ * For thick TriLinear assembly, the receiving area multiplies the weighted product of receiving basis and emitting potential basis.
+ * \f[ A_{ij}^{kl} = |T_i| \sum_{q=1}^Q w_q B_{ik}(x_q) \phi_{jl}(x_q) \f]
+ * The internal-face self term uses the positive jump contribution. The emitting kernel chooses the coplanar, far-field, or analytical branch.
  */
 void Panel3::scalarProductDoubletPotential(Panel3 const &DoubletPanel, bool bSelf, double *sp) const
 {
@@ -2418,6 +2433,78 @@ void Panel3::scalarProductDoubletPotential(Panel3 const &DoubletPanel, bool bSel
     for(int i=0; i<9; i++)    sp[i] = sum[i] *m_Area;
 }
 
+
+
+/**
+ * @brief Computes one receiver's FP64 Dirichlet doublet blocks for ordered emitters.
+ *
+ * With receiver basis functions B_k and emitting potential basis functions phi_l,
+ * the row-major block entry (k,l) is area times the quadrature sum of
+ * w_q B_k(x_q) phi_l(x_q). The self index identifies the emitter using the
+ * internal-face jump; -1 specifies no self interaction. All other branches
+ * (including the far-field approximation) are evaluated by doubletBasisPotential.
+ *
+ * Emitters and output blocks must have matching lengths. Inputs are initialized
+ * nondegenerate triangular panels. Each output block corresponds to the emitter
+ * at the same index, with receiver basis as its row and emitter basis as its column.
+ */
+void Panel3::doubletPotentialBatch(std::span<const Panel3> emitters, int selfIndex,
+                                   std::span<DoubletBlock> blocks) const
+{
+    assert(emitters.size() == blocks.size());
+    assert(selfIndex == -1 || (selfIndex >= 0 && std::size_t(selfIndex) < emitters.size()));
+    struct Point {
+        Vector3d position;
+        std::array<double, 3> weights;
+    };
+    std::vector<Point> quadrature;
+    quadrature.reserve(s_gq.points().size());
+    for (std::size_t i = 0; i < s_gq.points().size(); ++i)
+    {
+        const auto &q = s_gq.points()[i];
+        const double x = m_Sl[0].x*(1.0-q.x-q.y) + m_Sl[1].x*q.x + m_Sl[2].x*q.y;
+        const double y = m_Sl[0].y*(1.0-q.x-q.y) + m_Sl[1].y*q.x + m_Sl[2].y*q.y;
+        Point point;
+        localToGlobalPosition(x, y, 0.0, point.position.x, point.position.y, point.position.z);
+        for (int k = 0; k < 3; ++k)
+            point.weights[k] = basis(x, y, k) * s_gq.weights()[i];
+        quadrature.push_back(point);
+    }
+
+    auto evaluate = [&](std::size_t j) {
+        auto &block = blocks[j];
+        block.fill(0.0);
+        const bool self = int(j) == selfIndex;
+        for (const auto &point : quadrature)
+        {
+            double phi[3]{};
+            emitters[j].doubletBasisPotential(point.position, self, phi, true);
+            for (int k = 0; k < 3; ++k)
+                for (int l = 0; l < 3; ++l)
+                    block[3*k+l] += point.weights[k] * phi[l];
+        }
+        for (double &value : block) value *= m_Area;
+    };
+
+    FL5_OBSERVE(
+        const bool captureRow = selfIndex >= 0 && emitters.size() <= 5120 &&
+            researchprofile::kernelPairs() && selfIndex % ((emitters.size() + 79) / 80) == 0;
+    )
+    for (std::size_t j = 0; j < emitters.size(); ++j)
+    {
+        FL5_OBSERVE(
+            if (captureRow && researchprofile::selectedPair(selfIndex, int(j), int(emitters.size())))
+            {
+                researchprofile::PairSample sample;
+                evaluate(j);
+                sample.write("doublet_potential", selfIndex, int(j),
+                             *this, emitters[j], blocks[j].data(), blocks[j].size());
+                continue;
+            }
+        )
+        evaluate(j);
+    }
+}
 
 
 /**

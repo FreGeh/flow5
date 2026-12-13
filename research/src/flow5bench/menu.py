@@ -75,6 +75,10 @@ def _guided_run(config: Config):
         captures = list(get_args(Capture))
         if panels > 80:
             captures.remove("matrix_before_lu")
+        if panels > 80 or method == "uniform":
+            captures.remove("kernel_reference")
+        if panels > 5120 or method == "uniform":
+            captures.remove("kernel_pairs")
         capture = captures[
             choose(
                 "Intermediate to export", [name.replace("_", " ") for name in captures]

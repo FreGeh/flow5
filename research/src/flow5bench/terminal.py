@@ -161,6 +161,8 @@ def render_summary(directory: Path) -> str:
             else str(build_mode)
         )
         lines.append(f"Solver build       {build_desc}")
+    if data.get("potential_backend", "reference") != "reference":
+        lines.append(f"Doublet potential  {data['potential_backend']}")
     if "solver_seconds" in data:
         lines.append(f"Solver wall time   {duration(data.get('solver_seconds'))}")
     geometry = data.get("geometry", {})

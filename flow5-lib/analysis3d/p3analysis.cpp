@@ -1268,6 +1268,10 @@ bool P3Analysis::computeTrimmedConditions(double mass, Vector3d const &CoG, doub
 }
 
 
+/**
+ * @stage{influence_matrix}
+ * Assemble the dense triangular-panel influence matrix in disjoint receiving row ranges. The calling lane waits for all matrix workers.
+ */
 void P3Analysis::makeInfluenceMatrix()
 {
     m_bMatrixError = false;
@@ -1284,8 +1288,9 @@ void P3Analysis::makeInfluenceMatrix()
             if (researchprofile::enabled())
             {
                 const auto parent = researchprofile::current();
-                threads.emplace_back([this, iBlock, parent] {
-                    researchprofile::Scope worker("matrix_block", parent);
+                const auto depth = researchprofile::currentDepth() + 1;
+                threads.emplace_back([this, iBlock, parent, depth] {
+                    researchprofile::Scope worker("matrix_block", parent, depth);
                     makeMatrixBlock(iBlock);
                 });
                 continue;

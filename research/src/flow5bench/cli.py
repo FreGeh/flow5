@@ -1,13 +1,16 @@
 """Command-line entry points for simulations and stored results."""
 
+import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from .config import load_config
+from .config import PotentialBackend, load_config
 from .experiment import (
+    DEFAULT_BASELINE_CONFIG,
     DEFAULT_PROFILE_CONFIG,
     Benchmark,
     Figure,
@@ -100,6 +103,15 @@ def run(
     capture: Capture | None = None,
     solver_log: bool = False,
     blas_threads: int | None = None,
+    potential_backend: PotentialBackend = "reference",
+    profile_counters: Annotated[
+        bool | None, typer.Option("--profile-counters/--no-profile-counters")
+    ] = None,
+    profile_array_stats: Annotated[
+        bool | None, typer.Option("--profile-array-stats/--no-profile-array-stats")
+    ] = None,
+    profile_depth: Annotated[int | None, typer.Option(min=0, max=100)] = None,
+    profile_stage: Annotated[list[str] | None, typer.Option()] = None,
 ):
     """Run one operating point."""
     from .runner import run_case
@@ -130,6 +142,7 @@ def run(
             speed=speed,
             alpha=alpha,
             threads=threads,
+            potential_backend=potential_backend,
         )
         directory = run_case(
             settings,
@@ -138,6 +151,10 @@ def run(
             capture=capture,
             quiet_solver=not solver_log,
             blas_threads=blas_threads,
+            profile_counters=profile_counters,
+            profile_array_stats=profile_array_stats,
+            profile_depth=profile_depth,
+            profile_stages=tuple(profile_stage or ()),
         )
         typer.echo(render_summary(directory), err=True)
         typer.echo(directory)
@@ -176,6 +193,7 @@ def sweep(
     instrument: Mode = "off",
     solver_log: bool = False,
     blas_threads: int | None = None,
+    potential_backend: PotentialBackend = "reference",
 ):
     """Run a Cartesian product of benchmark cases sequentially."""
     from .runner import run_case
@@ -206,6 +224,7 @@ def sweep(
             speeds=speed,
             alphas=alpha,
             threads=threads,
+            potential_backend=potential_backend,
         )
     except (OSError, ValueError) as error:
         typer.echo(str(error), err=True)
@@ -230,6 +249,46 @@ def sweep(
     if failed:
         raise typer.Exit(1)
     return completed
+
+
+@app.command("replay-system")
+def replay_system(run: Path):
+    """Independently replay the unit-x system from a stored kernel-reference run."""
+    from .reference import analyze_reference
+
+    try:
+        manifest = json.loads((run / "manifest.json").read_text())
+        if manifest.get("instrumentation", {}).get("capture") != "kernel_reference":
+            raise ValueError("Expected a kernel_reference run")
+        raw = run / "raw"
+        _, checks = analyze_reference(
+            raw,
+            read_profile(raw / "profile.jsonl", "trace"),
+            manifest["actual_triangles"],
+            manifest["numerical_settings"],
+        )
+        typer.echo(json.dumps(checks, indent=2, allow_nan=False))
+    except (OSError, ValueError, KeyError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
+def kernel(
+    run: Path,
+    output: Path = Path("runs/kernel-benchmark.json"),
+    repetitions: Annotated[int, typer.Option(min=1)] = 5,
+    config: Path = DEFAULT_BASELINE_CONFIG,
+):
+    """Benchmark the FP64 kernels from a kernel-reference run."""
+    from .kernels import benchmark_kernels
+
+    try:
+        benchmark_kernels(load_config(config), run.resolve(), output, repetitions)
+        typer.echo(output)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
 
 
 @app.command()
@@ -269,6 +328,7 @@ def plot(
             root,
             include_instrumented=figure is not Figure.scaling,
             benchmark=None if figure is Figure.runtime else "sphere",
+            potential_backend=None if run_id is not None else "reference",
         )
         if run_id is not None and figure is not Figure.runtime:
             raise ValueError("--run-id applies to runtime and workflow figures")
@@ -366,6 +426,52 @@ def inspect(
         for row in rows:
             if row["kind"] in {"array", "routine"}:
                 typer.echo(row)
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+def _artifact_run(value: str, config: Path | None) -> Path:
+    from .terminal import run_manifests
+
+    path = Path(value)
+    if (path / "manifest.json").is_file():
+        return path.resolve()
+    matches = run_manifests(_result_roots(config), value)
+    if len(matches) != 1:
+        raise ValueError(f"Expected one run matching {value}")
+    return matches[0].parent.resolve()
+
+
+@app.command()
+def trace(run_id: str, output: Path | None = None, config: Path | None = None):
+    """Export a saved profile as a Perfetto-compatible Chrome trace."""
+    from .trace import export_trace
+
+    try:
+        run = _artifact_run(run_id, config)
+        path = export_trace(run, output or run / "trace.perfetto.json")
+        typer.echo(path)
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
+def report(
+    run_id: str,
+    output: Path | None = None,
+    compare: str | None = None,
+    config: Path | None = None,
+    depth: Annotated[int, typer.Option(min=0)] = 1,
+):
+    """Write an offline report with workflow, stages, formulas and validation."""
+    from .report import write_report
+
+    try:
+        run = _artifact_run(run_id, config)
+        other = _artifact_run(compare, config) if compare else None
+        typer.echo(write_report(run, output or run / "report.html", other, depth))
     except (OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error

@@ -97,14 +97,13 @@ PlaneTask::setLinearSolution()
 
 Also inspect `P3LinAnalysis::makeUnitRHSBlock()` and the source-potential path. Both influence assembly and thick-surface RHS construction are quadratic in the panel count.
 
-Tasks:
+Completed work:
 
-- [ ] Add native tests and microbenchmarks for panel-pair potential evaluation, source/doublet kernels and outer quadrature accumulation. Use Google Benchmark if appropriate; do not write a competing general-purpose benchmark harness.
-- [ ] Capture bounded, deterministic samples of actual kernel inputs from flow5, including geometry, coordinates, branch classifications, settings and FP64 reference outputs. Include regular off-plane, near-singular, self, coplanar and far-field cases where present; add targeted tests for cases not exercised by the sphere. Do not equate every Nintcheu-Fata invocation with a near-singular interaction.
-- [ ] Ensure benchmark outputs remain observable to the compiler, separate setup from execution, and report throughput, batch size, latency and variation. Compare against an appropriately optimized CPU baseline.
-- [ ] Add independent tests for matrix layout, local block ordering, self terms, near-degenerate geometry, nonfinite results and relevant branch boundaries. Test both supported numerical methods when changing shared code.
-- [ ] Extend the existing bounded array capture or add an explicit diagnostic snapshot facility for small reference systems (`A`, `b`, solution, velocities, pressure). Preserve original matrices/RHS before in-place factorization or substitution when needed for residuals. Use binary formats with shape/dtype/layout metadata for larger captures; enforce byte budgets and avoid capture during clean timing.
-- [ ] Add relative matrix/vector errors, reference-system residual/backward error, condition estimates where practical, and final physical error metrics. Keep measurement costs separate from solver timing.
+- [x] Capture deterministic FP64 TriLinear sphere panel pairs with ordered vertices, actual quadrature points and branches, and source and doublet reference outputs. The pair-only mode captures real far-field interactions at 1,280 panels within the same sample budget.
+- [x] Replay the production doublet and N4023 source kernels in an optional Google Benchmark executable linked to the compiled-out CPU library. Time the outer quadrature separately on precomputed weights and potentials and record repetitions, batch sizes, rates and build identity.
+- [x] Check the analytical self block, coplanar and near-plane behavior, far-field thresholds, near-degenerate geometry, nonfinite values, and row-major block placement. Existing sphere and wing tests and cross-worker capture checks cover the native integration.
+- [x] Save the post-wake matrix, original unit-x RHS, elementary solution, velocities and pressure in one bounded reference run. Replay the exact unit-x system offline and report backward error, solution difference, condition number and block agreement.
+- [x] Record measurements and limits. [P2 results](research/docs/measurements.md#p2-kernel-replay)
 
 Mathematical contracts:
 
@@ -141,37 +140,14 @@ Relevant files:
 - `flow5-lib/analysis3d/panelanalysis.cpp`: `LUfactorize`, `backSubUnitRHS`, `backSubRHS`
 - `flow5-lib/api/panelanalysis.h`: matrix/RHS/solution storage
 
-Tasks:
+Completed work:
 
-- [ ] Extract an explicit mathematical contract for the selected kernel: input data, layout, valid domain, special cases, output, error handling and precision.
-- [ ] Introduce a coarse-grained strategy boundary around a batch of interactions or a matrix tile. Keep per-scalar operations inlined/static where possible; avoid virtual dispatch and accelerator calls inside individual scalar arithmetic loops.
-- [ ] Implement the reference strategy using existing flow5 code; preserve default execution and results. Do not duplicate the original algorithm into a competing source of truth.
-- [ ] Add a second CPU implementation, ideally a mathematically equivalent batched implementation, to prove that replacement works before introducing an SDK.
-- [ ] Make the implementation selectable from the CLI/configuration, record its identity in the manifest, and test both isolated and complete simulations. Unsupported combinations must fail clearly; no silent fallback.
-- [ ] When justified by experiments, extract linear algebra behind a small factorize/solve interface. Account for all relevant solve call sites, in-place mutation, pivoting, error/status handling, precision, layout and thread controls. Preserve factorization reuse for the six elementary RHS vectors.
+- [x] Defined the batched thick-surface Dirichlet doublet contract, including panel and basis ordering, FP64 output, self selection and failure on nonfinite output.
+- [x] Introduced receiver-row dispatch in TriLinear assembly. The default uses the existing CPU path. The alternate caches the receiver quadrature data and calls the existing production potential evaluator for each interaction.
+- [x] Exposed `--potential-backend reference|cpu-batched` in the benchmark commands and recorded the effective choice. The alternate supports the FP64 thick TriLinear sphere with no reflected surfaces. Unsupported cases fail before or during solver setup.
+- [x] Compared identical captured blocks, complete matrices, the unit-x solution against the reference system, and sphere pressure. Measured isolated rows and complete solves. [P3 results](research/docs/measurements.md#p3-cpu-batched-doublet-potential)
 
-Illustrative boundary:
-
-```cpp
-class PotentialKernel {
-public:
-    virtual ~PotentialKernel() = default;
-    virtual void evaluate_batch(
-        std::span<const Interaction> input,
-        std::span<PotentialResult> output) = 0;
-};
-```
-
-This is illustrative, not a prescribed ABI. Use contiguous packed buffers or structure-of-arrays where appropriate. Accelerator transfers must not contain host object pointers. Maintain explicit ownership, constness, dimensions and layout.
-
-**Critical LAPACK detail:** flow5 fills the matrix in row-major order and passes it to column-major Fortran LAPACK. Its current solve compensates using `trans='T'`. Do not accidentally transpose the mathematical system when replacing the backend.
-
-Acceptance criteria:
-
-- A single configuration change selects a different kernel implementation.
-- The default reference path retains numerical equivalence and has no unacceptable measured regression.
-- The alternate implementation is tested on identical inputs and through a complete sphere simulation.
-- No Q.ANT dependency is required to build or run the CPU reference.
+The LAPACK path remains the shared reference while the doublet strategy is evaluated. Flow5 fills the matrix in row-major order and uses Fortran GETRS with `trans='T'`, preserving the mathematical system and factorization reuse for six elementary RHS vectors. An interchangeable linear solver remains conditional on workload evidence.
 
 ## P4. Add mathematical, source-linked performance exploration
 
@@ -183,66 +159,14 @@ A minimal Perfetto export can be implemented earlier (after P0) if it directly h
 
 Flow5 already uses Doxygen-compatible LaTeX in source comments, for example the elementary integrals documented above `Panel3::computeMCIntegrals()` in [`panel3.cpp`](https://github.com/FreGeh/flow5/blob/7dce38ec82d3233bc2d1876ba4d19064e77a5e7d/flow5-lib/panels/panels/panel3.cpp#L364-L386). No committed Doxyfile was found in the reviewed tree; verify the current checkout and upstream documentation setup before adding one.
 
-Tasks:
+Completed work:
 
-- [ ] Preserve the existing RAII scopes, monotonic clock, compile-time disabled build, thread-local counters and explicit worker-parent relationships.
-- [ ] Add stable stage IDs and automatically recorded source locations (`std::source_location` in C++20, or equivalent call-site metadata). Link reports to the exact source revision; for dirty source, link to the captured snapshot or clearly indicate the limitation.
-- [ ] Make timing depth/categories, counters and array capture independently configurable. Support selected stages and bounded diagnostic samples rather than tracing every panel interaction.
-- [ ] Export the existing JSONL events to Perfetto-compatible Chrome Trace Event JSON (complete events with timestamps/durations in microseconds, process/thread IDs, names and arguments). Preserve concurrency and event IDs; keep the original JSONL as the canonical research data.
-- [ ] Add stage aggregation and comparison, including call count, elapsed time, same-thread exclusive time and accumulated worker duration. Never sum concurrent worker durations as elapsed time or call them CPU time. Use sampling/hardware counters via existing tools such as `perf` or Caliper where available; unavailable counters must be labeled as such.
-- [ ] Improve the trace writer only as needed: avoid manual unsafe JSON escaping, make output failures/incomplete traces visible, and use bounded per-thread buffering if event volume makes the existing mutex-protected output expensive. Measure instrumentation overhead before and after changes.
-- [ ] Reuse or add a minimal Doxygen configuration with XML generation (`GENERATE_XML = YES`) and optional HTML documentation with MathJax (`USE_MATHJAX = YES`). Inspect existing comments and documentation tooling first. Verify the generated XML and formula representation with a small real example before designing the report integration.
-- [ ] Extend existing Doxygen comments with concise mathematical meaning, inputs/outputs, equations (`\f$ ... \f$` or `\f[ ... \f]`), assumptions, complexity, references and implementation details. Use stable semantic stage IDs shared with runtime instrumentation, for example via a tested custom Doxygen alias. Allow multiple source locations/implementations per stage; do not assume that one function always corresponds to exactly one runtime stage. Do not maintain a separate YAML/JSON formula database or try to infer rigorous mathematics automatically from arbitrary C++ source.
-- [ ] Extract the relevant structured documentation from Doxygen XML and join it with profiling JSONL using stable stage IDs and source identity. Keep generated documentation associated with the exact source revision/digest used for each run, including dirty-source snapshots where available. Missing or unmatched documentation must be visible, not silently replaced by current-checkout documentation.
-- [ ] Add `bench report RUN_ID` to generate an offline HTML report with expandable measured stages, timings, counts, mathematical formulas rendered with MathJax/KaTeX, source links and numerical validation results. Bundle rendering assets locally if offline operation is required. Use the existing notebooks and Perfetto for detailed exploration. Add a dedicated web application only if actual research needs justify it.
-
-Example documentation (illustrative, verify the equation and alias syntax against the implementation and generated XML):
-
-```cpp
-/**
- * @brief Computes the doublet influence block between triangular panels.
- *
- * \f[
- * A_{ij}^{kl} = |T_i| \sum_{q=1}^{Q}
- *   w_q B_{ik}(x_q) \phi_{jl}(x_q)
- * \f]
- *
- * @param DoubletPanel Emitting panel.
- * @param bSelf Whether this is a self-interaction.
- * @param sp Resulting 3x3 influence block.
- * @stage assembly.doublet_block
- */
-```
-
-Here `@stage` is a proposed custom Doxygen alias, not a built-in command. Test that it yields reliably extractable XML and that the same ID is used by the relevant profiling scope or counter metadata. Record implementation-specific signs and jump terms in the actual documentation. Doxygen comments are the source of truth for mathematical semantics; the runtime trace is the source of truth for measured execution. The report combines them without duplicating equations. A documented kernel may have counts or sampled timings rather than an individually timed scope.
-
-Suggested report hierarchy:
-
-```text
-Simulation
-  Geometry / initialization
-  RHS construction
-  Influence matrix assembly
-    Worker blocks
-    Panel interaction statistics
-      Self / coplanar / far-field / analytical branches
-  Wake contribution
-  LU factorization
-  Back substitution
-  Velocity reconstruction
-  Operating points and pressure
-  Export
-```
-
-Show a duration only if that duration was measured at the indicated level. Counts and theoretical operation estimates are not timings.
-
-Acceptance criteria:
-
-- An existing run can be opened in Perfetto and an offline HTML report without rerunning the solver.
-- The report connects measured stages to exact source locations and mathematical explanations extracted from Doxygen comments, including existing upstream formulas.
-- A test verifies stage-ID matching, formula extraction/rendering and correct handling of missing documentation or a mismatched source identity. Changing a source formula and regenerating documentation updates the report without editing a second formula source.
-- Parallel timing is represented correctly, and missing measurements are distinguished from zero duration.
-- Clean baseline execution is unaffected by report generation.
+- [x] Preserved the native monotonic timing scopes and explicit worker relationships. Version 2 records stable stage IDs, call-site locations and a completion marker. Version 1 profiles remain readable.
+- [x] Added independent controls for stage IDs, emitted depth, interaction counts, array summaries and bounded captures. The trace writer reports write failures and the reader rejects incomplete version 2 recordings.
+- [x] Added Chrome Trace Event export and verified Perfetto imports the elapsed slices and worker dispatch links on separate tracks.
+- [x] Implemented overview flow, expandable call and worker timing, recorded counters and diagnostic artifacts, numerical validation, and side-by-side run comparison. Overlapping workers use elapsed interval unions in the overview and separate summed durations in detail. Hardware counters are unavailable on the verification host.
+- [x] Verified the Doxygen stage alias and sourced formulas from the archived solver files. The offline report embeds the rendered formulas and source excerpts. Missing or unverifiable source documentation is labeled explicitly.
+- [x] Tested sphere, wing, P2 captures, P3 comparisons, clean baselines and historical profiles. [Report commands](research/README.md#offline-solver-reports-and-perfetto) · [Verification measurements](research/docs/measurements.md#p4-report-verification)
 
 ## P5. Implement the first Q.ANT research experiment
 

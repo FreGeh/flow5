@@ -12,6 +12,7 @@ struct AnalysisOptions {
     xfl::enumAnalysisMethod method;
     double speed;
     double alpha;
+    bool batched_doublet = false;
 };
 
 struct ExecutionOptions {

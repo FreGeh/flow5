@@ -14,6 +14,7 @@ def load_runs(
     *additional_roots: Path,
     include_instrumented: bool = False,
     benchmark: str | None = "sphere",
+    potential_backend: str | None = "reference",
 ) -> pd.DataFrame:
     rows = []
     manifests = {
@@ -26,6 +27,9 @@ def load_runs(
         if manifest["status"] != "succeeded":
             continue
         if benchmark is not None and manifest.get("benchmark", "sphere") != benchmark:
+            continue
+        backend = manifest.get("potential_backend", "reference")
+        if potential_backend is not None and backend != potential_backend:
             continue
         mode = manifest.get("instrumentation", {}).get("mode", "off")
         if mode != "off" and not include_instrumented:

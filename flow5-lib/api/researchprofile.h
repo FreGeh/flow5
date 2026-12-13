@@ -5,6 +5,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#ifdef FLOW5_RESEARCH_PROFILE
+#include <array>
+#include <source_location>
+#include <vector>
+class Panel3;
+class Vector3d;
+#endif
+
 namespace researchprofile {
 
 using Id = std::uint64_t;
@@ -15,8 +23,42 @@ struct KernelCounts {
 
 #ifdef FLOW5_RESEARCH_PROFILE
 bool enabled();
-bool statistics();
+bool observeArrays();
+bool kernelReference();
+bool kernelPairs();
+void referenceVelocity(const std::vector<Vector3d> &velocity);
+
+struct QuadratureBranch {
+    const char *name;
+    std::array<double, 3> point;
+};
+extern thread_local std::vector<QuadratureBranch> *sampledBranches;
+inline void branch(const char *name, double x, double y, double z)
+{
+    if (sampledBranches) sampledBranches->push_back({name, {x, y, z}});
+}
+
+class PairSample {
+public:
+    PairSample() { sampledBranches = &branches_; }
+    ~PairSample() { sampledBranches = nullptr; }
+    PairSample(const PairSample &) = delete;
+    PairSample &operator=(const PairSample &) = delete;
+    void write(const char *name, int row, int column,
+               const Panel3 &receiver, const Panel3 &emitter,
+               const double *values, std::size_t count) const;
+private:
+    std::vector<QuadratureBranch> branches_;
+};
+
+inline bool selectedPair(int row, int column, int panels)
+{
+    const int separation = (column - row + panels) % panels;
+    return separation == 0 || separation == 1 || separation == panels / 4
+        || separation == panels / 2 || separation == 3 * panels / 4;
+}
 Id current();
+unsigned currentDepth();
 std::uint64_t allocateId();
 KernelCounts *& activeKernelCounts();
 void counts(const KernelCounts &counts);
@@ -28,13 +70,17 @@ void array(const char *name, const float *data, std::size_t rows, std::size_t co
 class Scope {
 public:
 #ifdef FLOW5_RESEARCH_PROFILE
-    explicit Scope(const char *name, Id parent = 0);
+    explicit Scope(const char *name, Id parent = 0, unsigned workerDepth = 0,
+                   std::source_location source = std::source_location::current());
     ~Scope();
     Scope(const Scope &) = delete;
     Scope &operator=(const Scope &) = delete;
 private:
     const char *name_;
-    Id id_ = 0, parent_ = 0;
+    std::source_location source_;
+    Id id_ = 0, parent_ = 0, previousId_ = 0;
+    unsigned previousDepth_ = 0;
+    bool active_ = false;
     Scope *previous_ = nullptr;
     std::chrono::steady_clock::time_point start_;
     std::chrono::nanoseconds nested_{0};

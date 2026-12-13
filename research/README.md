@@ -56,6 +56,33 @@ The wing is a thin, unswept 6 m × 1 m rectangular planform with a symmetric NAC
 
 Both cases retain the same raw pressure and STL exports, `results/panels.csv` and timing/provenance fields. The sphere writes `results/sphere.csv` for the analytical pressure comparison. The wing writes `results/wing.json` with lift, induced drag and verified planform dimensions. Manifest schema 2 adds the new benchmark variant and native aerodynamic coefficients. Existing schema 1 sphere runs remain readable. [Wing verification results](docs/measurements.md#p1-shared-driver-and-wing)
 
+## Standalone kernel benchmarks
+
+Build both solver modes first. Run these commands from `research/` with Google Benchmark 1.9 or later discoverable by `pkg-config`. Google Benchmark is only required by `bench kernel`.
+
+```bash
+ref=$(uv run bench run sphere --panels 80 --instrument trace --capture kernel_reference)
+uv run bench replay-system "$ref"
+uv run bench kernel "$ref" --output runs/p2-kernels-80.json
+
+pairs=$(uv run bench run sphere --panels 1280 --instrument trace --capture kernel_pairs)
+uv run bench kernel "$pairs" --output runs/p2-kernels-1280.json
+```
+
+`kernel_reference` takes an exact FP64 TriLinear sphere of at most 80 panels. It saves pair inputs and outputs, plus the post-wake matrix before LU, unit-x RHS before substitution, solved unit-x vector, surface velocities at unit freestream speed, and nodal pressure. The existing profile records describe each small CSV's shape, dtype and row-major layout. `bench replay-system` reads those records offline, solves the captured system with NumPy, and prints both backward errors, the condition number and solution difference.
+
+`kernel_pairs` accepts FP64 TriLinear spheres up to 5,120 actual panels. It skips matrix and vector exports, selects at most 80 receiving rows and five emitting indices per row per kernel, and records the ordered vertices and quadrature-point branches. Both modes write `results/kernel_pairs.json`. Sampling is deterministic across worker counts and intentionally includes self interactions. The sampled branch proportions differ from the full solver workload.
+
+`bench kernel` verifies and links the compiled-out CPU library, checks the captured outputs, and then times doublet potential, source potential, and the outer quadrature contraction on the recorded inputs. The contraction uses precomputed weights and potentials. The timing JSON contains each repetition, aggregates, batch sizes and interaction rates. The adjacent `.build.json` records source, compiler, binary and dependency identities. [P2 measurements](docs/measurements.md#p2-kernel-replay)
+
+## Select the doublet potential backend
+
+```bash
+uv run bench run sphere --panels 320 --method linear --potential-backend cpu-batched --baseline
+```
+
+`reference` is the default. `cpu-batched` is available for the FP64 thick-surface TriLinear sphere and is recorded in the manifest. The same option works with `bench sweep` and with P2 kernel-reference capture. The batched strategy caches a receiver's quadrature points and weights for its whole emitter row. The existing potential evaluator supplies the self, coplanar, far-field and analytical branches. The source RHS, wake and LAPACK stages retain their existing solver calls. [P3 measurements](docs/measurements.md#p3-cpu-batched-doublet-potential)
+
 ## Checks
 
 ```bash
@@ -82,7 +109,7 @@ uv run --group analysis jupyter lab notebooks/workflow.ipynb
 FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
 ```
 
-Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. Pass `--config bench-baseline.toml` to plot the compiled-out baseline runs on their own. Solver logs are quiet by default in every mode. Pass `--solver-log` to enable progress and native diagnostics with any instrumentation setting. In the profile build, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds one explicitly selected full CSV capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
+Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. Pass `--config bench-baseline.toml` to plot the compiled-out baseline runs on their own. Solver logs are quiet by default in every mode. Pass `--solver-log` to enable progress and native diagnostics with any instrumentation setting. In the profile build, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds a selected CSV array or a grouped kernel capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
 
 The profile is versioned JSONL under `raw/profile.jsonl`. Elapsed scope times use a monotonic clock. Same-lane self time subtracts nested same-lane scopes. Parent elapsed time already includes waiting for workers. Adding worker elapsed times gives accumulated worker duration, never sequential elapsed time or CPU time. The instrumented timings include observer overhead.
 
@@ -105,6 +132,37 @@ A single run prints a compact report to stderr and its run directory to stdout, 
 Process wall time (`wall_seconds`) covers the native subprocess, including startup, project load or geometry generation, plane preparation, solver execution and export. The native driver uses `std::chrono::steady_clock` for `solver_seconds` around `PlaneTask::run` and measures `pressure_export_seconds` and `mesh_export_seconds` separately. Per-run timings include any enabled logging and instrumentation. Artifact analysis and binary verification run outside the process timer. [Measurement protocol](docs/measurements.md)
 
 The manifest records the effective panel and polar settings, assembly worker count, BLAS limit, numerical dependency hashes, compiler recipe, source revision and digests, CPU model and affinity, and selected environment variables. Dirty builds copy a compressed snapshot of the sealed solver and adapter source scopes into each run's `inputs/`. The recorded LU limit is the library's configured upper limit. Actual thread participation can depend on matrix size and the BLAS implementation.
+
+## Offline solver reports and Perfetto
+
+From `research/`, pass a run ID from `bench runs` or the run directory returned by `bench run`.
+
+```bash
+ref=$(uv run bench run sphere --panels 80 --threads 2 --blas-threads 1 \
+  --instrument trace --capture kernel_reference)
+alt=$(uv run bench run sphere --panels 80 --threads 2 --blas-threads 1 \
+  --instrument trace --capture kernel_reference --potential-backend cpu-batched)
+uv run bench report "$ref" --compare "$alt"
+uv run bench trace "$ref"
+```
+
+Open the returned `report.html` in a browser. The workflow shows the major phases. Click a phase to open its timing details, call sites, math and diagnostic artifacts. The validation section includes sphere pressure errors or wing coefficients and includes the kernel replay summary when captured. A comparison shows both measurements and displays relative timing changes when the recorded comparison settings match. `--depth` sets how many stage levels start open.
+
+For the concurrent timeline, open the adjacent `report.perfetto.json` in Perfetto UI with **Open trace file**. `bench trace` exports the same Chrome trace format independently. The source JSONL remains the canonical profile. The Perfetto worker lanes represent logical solver threads. Event duration is elapsed time, and worker duration can overlap. [Perfetto import formats](https://perfetto.dev/docs/getting-started/other-formats)
+
+The report runs Doxygen on source from the verified Git revision or the run's hashed source snapshot. Formula markup is extracted from Doxygen XML and rendered into inline SVG using the existing Matplotlib dependency. The report opens offline. If Doxygen is unavailable or the source cannot be verified, timing and validation still render and the report labels the missing documentation. Earlier profiles retain their timeline while source call sites depend on the metadata captured in that run. Clean runs show recorded process, solver and export durations, and missing phase durations are marked unmeasured.
+
+### Choose what to record
+
+```bash
+uv run bench run sphere --panels 320 --instrument timing \
+  --profile-stage influence_matrix --profile-stage matrix_block \
+  --profile-depth 5 --profile-counters
+```
+
+- `--profile-stage` accepts repeated exact stage IDs. `--profile-depth` limits emitted scopes by nesting depth, with the driver at depth 0. The driver root is retained. Worker and diagnostic links point to the nearest retained parent when an intermediate scope is filtered. Native timing still accounts for nested work when computing exclusive durations.
+- `--profile-counters/--no-profile-counters` toggles interaction counts. `--profile-array-stats/--no-profile-array-stats` toggles non-capture array summaries. The timing preset leaves both off; statistics and trace presets enable both.
+- `--instrument trace --capture ...` selects the named arrays or the bounded P2 diagnostic captures. Selected files can still be exported with array statistics disabled. Capture, profiling and clean timings should be compared with matching diagnostic and logging settings.
 
 ## Guided menu
 

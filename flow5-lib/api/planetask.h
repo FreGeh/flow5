@@ -74,6 +74,7 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
 
         void getVelocityVector(Vector3d const &C, double coreradius, bool bMultiThread, Vector3d &velocity) const;
 
+        void setBatchedDoubletPotential(bool enabled) {m_bBatchedDoubletPotential = enabled;}
         void setComputeDerivatives(bool b) {m_bDerivatives=b;}
 
         void run() override;
@@ -89,6 +90,7 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         static void setViscInitVTwist(bool bInit) {s_bViscInitTwist=bInit;}
 
     private:
+        bool m_bBatchedDoubletPotential = false;
         bool T123458Loop();
         bool T6Loop();
         bool T7Loop();

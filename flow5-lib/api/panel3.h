@@ -25,6 +25,9 @@
 #pragma once
 
 
+#include <array>
+#include <span>
+
 #include <gqtriangle.h>
 #include <node.h>
 #include <panel.h>
@@ -103,6 +106,10 @@ class FL5LIB_EXPORT Panel3 : public Panel
         void rotate(Vector3d const &HA, Vector3d const &Axis, double angle) override;
 
         void scalarProductSourcePotential(Panel3 const &SourcePanel, bool bSelf, double *sp) const;
+        using DoubletBlock = std::array<double, 9>;
+        void doubletPotentialBatch(std::span<const Panel3> emitters, int selfIndex,
+                                   std::span<DoubletBlock> blocks) const;
+
         void scalarProductDoubletPotential(Panel3 const &DoubletPanel, bool bSelf, double *sp) const;
 
         void scalarProductSourceVelocity(Panel3 const &SourcePanel, bool bSelf, double *sp) const;

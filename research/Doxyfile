@@ -1,0 +1,14 @@
+PROJECT_NAME = "flow5 research stage documentation"
+OUTPUT_DIRECTORY = .
+INPUT = flow5-lib/analysis3d/planetask.cpp flow5-lib/analysis3d/panelanalysis.cpp flow5-lib/analysis3d/p3analysis.cpp flow5-lib/analysis3d/p3linanalysis.cpp flow5-lib/analysis3d/p3unianalysis.cpp flow5-lib/panels/panels/panel3.cpp research/native/simulation.cpp
+INPUT += flow5-lib/api/panel3.h flow5-lib/api/planetask.h flow5-lib/api/panelanalysis.h flow5-lib/api/p3analysis.h flow5-lib/api/p3linanalysis.h flow5-lib/api/p3unianalysis.h research/native/simulation.h
+STRIP_FROM_PATH = .
+EXTRACT_ALL = YES
+GENERATE_XML = YES
+XML_OUTPUT = xml
+XML_PROGRAMLISTING = NO
+GENERATE_HTML = NO
+GENERATE_LATEX = NO
+QUIET = YES
+WARNINGS = NO
+ALIASES += stage{1}="\xrefitem flowstage \"Flow stage\" \"Flow stages\" \1^^"

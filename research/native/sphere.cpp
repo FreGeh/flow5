@@ -34,6 +34,7 @@ struct DriverOptions {
     std::string mesh_policy = "gmsh"; // "gmsh" or "icosahedral"
     int target_triangles = 80;
     std::string method;
+    std::string potential_backend = "reference";
     double speed = 20.0;
     double alpha = 0.0;
     int threads = 1;
@@ -98,6 +99,8 @@ DriverOptions parse_args(int argc, char **argv)
                 opts.target_triangles = std::stoi(require_value(i, arg));
             else if (arg == "--method")
                 opts.method = require_value(i, arg);
+            else if (arg == "--potential-backend")
+                opts.potential_backend = require_value(i, arg);
             else if (arg == "--speed")
                 opts.speed = std::stod(require_value(i, arg));
             else if (arg == "--alpha")
@@ -122,6 +125,8 @@ DriverOptions parse_args(int argc, char **argv)
         throw std::runtime_error("Missing required --method or --output");
     if (opts.method != "linear" && opts.method != "uniform")
         throw std::runtime_error("Unknown triangle method: " + opts.method);
+    if (opts.potential_backend != "reference" && opts.potential_backend != "cpu-batched")
+        throw std::runtime_error("Unknown doublet potential backend: " + opts.potential_backend);
     if (!std::isfinite(opts.speed) || opts.speed <= 0.0 || !std::isfinite(opts.alpha))
         throw std::runtime_error("Expected positive finite speed and finite alpha");
     if (opts.threads < 1)
@@ -203,7 +208,7 @@ int main(int argc, char **argv)
         const auto method = opts.method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM;
         const auto output = std::filesystem::path(opts.output);
         const auto result = flow5_research::run_simulation(
-            *plane, opts.geometry == "wing", {method, opts.speed, opts.alpha},
+            *plane, opts.geometry == "wing", {method, opts.speed, opts.alpha, opts.potential_backend == "cpu-batched"},
             {opts.threads, opts.blas_threads, opts.quiet}, output);
         std::ofstream summary(output / "driver_summary.json");
         summary << QJsonDocument(result).toJson().toStdString();
