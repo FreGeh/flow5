@@ -1,15 +1,18 @@
 """Execute one isolated analysis and persist its provenance and results."""
 
+import fcntl
 import json
 import math
 import os
 import platform
+import shutil
 import subprocess
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Timer
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import uuid4
 
 import pyvista as pv
@@ -30,6 +33,43 @@ def write_json(path: Path, data: object) -> None:
     temporary.replace(path)
 
 
+def _wait_for_solver(
+    command: list[str],
+    *,
+    directory: Path,
+    env: dict[str, str],
+    stdout: BinaryIO,
+    stderr: BinaryIO,
+    timeout: float,
+) -> int:
+    # POSIX Popen.wait(timeout=...) polls with up to 50 ms between checks.
+    # A watchdog preserves the timeout while the process wait remains blocking.
+    with subprocess.Popen(
+        command, cwd=directory, env=env, stdout=stdout, stderr=stderr
+    ) as process:
+        timed_out = False
+
+        def expire() -> None:
+            nonlocal timed_out
+            if process.poll() is None:
+                timed_out = True
+                process.kill()
+
+        watchdog = Timer(timeout, expire)
+        watchdog.start()
+        try:
+            returncode = process.wait()
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+        if timed_out:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return returncode
+
+
 def _resolve_case(spec: RunSpec | CaseSpec) -> CaseSpec:
     if isinstance(spec, CaseSpec):
         return spec
@@ -42,8 +82,12 @@ def run_case(
     *,
     instrument: Mode = "off",
     capture: Capture | None = None,
+    quiet_solver: bool = True,
+    blas_threads: int | None = None,
 ) -> Path:
     case = _resolve_case(spec)
+    if blas_threads is not None and blas_threads < 1:
+        raise ValueError("BLAS thread limit must be positive")
     if (instrument == "trace") != (capture is not None):
         raise ValueError("Trace mode requires one --capture selection")
     if (
@@ -73,7 +117,6 @@ def run_case(
     for folder in (inputs, raw, results):
         folder.mkdir()
 
-    quiet_solver = instrument == "off"
     manifest: dict[str, object] = {
         "schema_version": 1,
         "benchmark": "sphere",
@@ -83,6 +126,7 @@ def run_case(
         "requested_triangles": case.mesh.target_triangles,
         "family": family,
         "precision": "double",
+        "requested_blas_threads": blas_threads,
         "instrumentation": {"mode": instrument, "capture": capture},
         "quiet_solver": quiet_solver,
         "center": list(center),
@@ -92,11 +136,21 @@ def run_case(
             "platform": platform.platform(),
             "cpu": platform.processor(),
             "logical_cpus": os.cpu_count(),
+            "affinity": sorted(os.sched_getaffinity(0)),
+            "cpu_model": next(
+                (
+                    line.partition(":")[2].strip()
+                    for line in Path("/proc/cpuinfo").read_text().splitlines()
+                    if line.startswith("model name")
+                ),
+                None,
+            ),
         },
     }
     manifest_path = directory / "manifest.json"
     write_json(manifest_path, manifest)
 
+    build_lock = None
     try:
         driver_mode = case.geometry.source == "generated" or (
             mesh is not None and mesh.project is not None
@@ -157,6 +211,8 @@ def run_case(
                     str(raw),
                 ]
                 sources = [driver]
+            if blas_threads is not None:
+                command.extend(["--blas-threads", str(blas_threads)])
             if quiet_solver:
                 command.append("--quiet")
         else:
@@ -210,10 +266,20 @@ def run_case(
             ]
         )
         if driver_mode:
-            solver_build = verify_build(Path(command[0]), config.library_dirs, env)
+            driver_path = Path(command[0])
+            build_lock = os.open(driver_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            fcntl.flock(build_lock, fcntl.LOCK_SH)
+            solver_build = verify_build(driver_path, config.library_dirs, env)
             manifest["solver_build"] = solver_build
+            if "source_snapshot_sha256" in solver_build:
+                snapshot = inputs / "build-sources.tar.gz"
+                shutil.copyfile(Path(command[0]).parent / snapshot.name, snapshot)
+                if sha256(snapshot) != solver_build["source_snapshot_sha256"]:
+                    raise ValueError("Build source snapshot differs from its seal")
             if instrument != "off" and solver_build["mode"] != "profile":
                 raise ValueError("Instrumentation requires a profiling-enabled build")
+        elif blas_threads is not None:
+            raise ValueError("A BLAS thread override requires the sphere adapter")
         elif instrument != "off":
             raise ValueError("Instrumentation is supported through the sphere adapter")
         package = Path(__file__).parent
@@ -236,7 +302,13 @@ def run_case(
                     "QT_QPA_PLATFORM",
                     "LD_LIBRARY_PATH",
                     "OMP_NUM_THREADS",
+                    "OMP_PROC_BIND",
+                    "OMP_PLACES",
+                    "GOMP_CPU_AFFINITY",
                     "OPENBLAS_NUM_THREADS",
+                    "OPENBLAS_DEFAULT_NUM_THREADS",
+                    "OPENBLAS_CORETYPE",
+                    "OPENBLAS_MAIN_FREE",
                     "MKL_NUM_THREADS",
                 )
             },
@@ -249,19 +321,22 @@ def run_case(
                 stdout_path.open("wb") as stdout,
                 (raw / "stderr.txt").open("wb") as stderr,
             ):
-                process = subprocess.run(
+                returncode = _wait_for_solver(
                     command,
-                    cwd=directory,
+                    directory=directory,
                     env=env,
                     stdout=stdout,
                     stderr=stderr,
                     timeout=config.timeout,
-                    check=False,
                 )
         finally:
             manifest["wall_seconds"] = perf_counter() - start
-        manifest["returncode"] = process.returncode
-        process.check_returncode()
+        if build_lock is not None:
+            os.close(build_lock)
+            build_lock = None
+        manifest["returncode"] = returncode
+        if returncode:
+            raise subprocess.CalledProcessError(returncode, command)
 
         if instrument != "off":
             if not profile.is_file():
@@ -281,8 +356,29 @@ def run_case(
             if summary_path.is_file()
             else {}
         )
-        if "solver_seconds" in driver_summary:
-            manifest["solver_seconds"] = driver_summary["solver_seconds"]
+        for field in (
+            "solver_seconds",
+            "pressure_export_seconds",
+            "mesh_export_seconds",
+            "numerical_settings",
+        ):
+            if field in driver_summary:
+                manifest[field] = driver_summary[field]
+        if driver_mode:
+            numerical = driver_summary.get("numerical_settings")
+            if not isinstance(numerical, dict):
+                raise ValueError("Driver summary lacks effective numerical settings")
+            if numerical["assembly_threads"] != case.analysis.threads:
+                raise ValueError("Assembly worker count differs from the request")
+            if (
+                blas_threads is not None
+                and numerical["lu_thread_limit"] != blas_threads
+            ):
+                raise ValueError(
+                    f"OpenBLAS applied thread limit {numerical['lu_thread_limit']}, "
+                    f"requested {blas_threads}"
+                )
+            manifest["precision"] = numerical["precision"]
         if "mesh_hash" in driver_summary:
             manifest["mesh_hash"] = driver_summary["mesh_hash"]
 
@@ -381,11 +477,17 @@ def run_case(
                 manifest["comparison_unavailable"] = str(error)
         else:
             manifest["comparison_unavailable"] = "STL export unavailable"
+        if driver_mode and "comparison_unavailable" in manifest:
+            raise ValueError(
+                f"Sphere validation unavailable: {manifest['comparison_unavailable']}"
+            )
         manifest["status"] = "succeeded"
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         manifest.update(status="failed", error=str(error))
         raise RuntimeError(f"{directory}: {error}") from error
     finally:
+        if build_lock is not None:
+            os.close(build_lock)
         manifest["finished_utc"] = datetime.now(UTC).isoformat()
         write_json(manifest_path, manifest)
     return directory

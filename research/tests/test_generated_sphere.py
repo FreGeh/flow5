@@ -196,6 +196,7 @@ def test_generated_sphere_cross_mode_mesh_identity_and_timing(tmp_path: Path):
     clean_run = run_case(baseline, spec, instrument="off")
     off_run = run_case(profile, spec, instrument="off")
     timing_run = run_case(profile, spec, instrument="timing")
+    logged_run = run_case(profile, spec, quiet_solver=False)
 
     clean_manifest = json.loads(
         (clean_run / "manifest.json").read_text(encoding="utf-8")
@@ -204,6 +205,18 @@ def test_generated_sphere_cross_mode_mesh_identity_and_timing(tmp_path: Path):
     timing_manifest = json.loads(
         (timing_run / "manifest.json").read_text(encoding="utf-8")
     )
+
+    for manifest in (clean_manifest, off_manifest, timing_manifest):
+        assert manifest["quiet_solver"] is True
+        assert manifest["numerical_settings"] == clean_manifest["numerical_settings"]
+        assert manifest["numerical_settings"]["assembly_threads"] == 1
+        assert manifest["numerical_settings"]["lu_thread_limit"] == 1
+        assert manifest["pressure_export_seconds"] > 0
+        assert manifest["mesh_export_seconds"] > 0
+        assert manifest["solver_build"]["numerical_dependencies"]
+
+    assert "Initializing task" in (logged_run / "raw/benchmark.log").read_text()
+    assert "Initializing task" not in (timing_run / "raw/benchmark.log").read_text()
 
     assert clean_manifest["mesh_hash"] == off_manifest["mesh_hash"]
     assert clean_manifest["mesh_hash"] == timing_manifest["mesh_hash"]

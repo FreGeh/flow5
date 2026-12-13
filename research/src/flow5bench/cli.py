@@ -98,6 +98,8 @@ def run(
     ] = False,
     instrument: Mode = "off",
     capture: Capture | None = None,
+    solver_log: bool = False,
+    blas_threads: int | None = None,
 ):
     """Run one operating point."""
     from .runner import run_case
@@ -133,6 +135,8 @@ def run(
             spec,
             instrument=instrument,
             capture=capture,
+            quiet_solver=not solver_log,
+            blas_threads=blas_threads,
         )
         typer.echo(render_summary(directory), err=True)
         typer.echo(directory)
@@ -169,6 +173,8 @@ def sweep(
         ),
     ] = False,
     instrument: Mode = "off",
+    solver_log: bool = False,
+    blas_threads: int | None = None,
 ):
     """Run a Cartesian product of sphere cases sequentially."""
     from .runner import run_case
@@ -204,7 +210,13 @@ def sweep(
     for spec in specs:
         for _ in range(repeat):
             try:
-                directory = run_case(settings, spec, instrument=instrument)
+                directory = run_case(
+                    settings,
+                    spec,
+                    instrument=instrument,
+                    quiet_solver=not solver_log,
+                    blas_threads=blas_threads,
+                )
                 completed.append(directory)
                 typer.echo(directory)
             except (OSError, ValueError, RuntimeError) as error:

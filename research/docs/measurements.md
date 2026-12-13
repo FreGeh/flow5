@@ -1,12 +1,80 @@
 # Verification measurements
 
+## P0 baseline
+
+The research worktree was built at base revision `b3300d8cca53840308b2390f3e4d10ef2b0e8e3d` with the P0 changes. The runs used GCC 15.2.0, Qt 6.10.2, pthread OpenBLAS 0.3.32, and an AMD Ryzen 7 7840HS. Each fixture was measured at 20 m/s and zero alpha and beta with one assembly worker, an OpenBLAS LU limit of one, and quiet solver logging in every mode. Effective settings were FP64, Dirichlet, inviscid thick surfaces, vorton wake disabled, Panel3 quadrature order 5, Nintcheu–Fata enabled, and a far-field threshold of 10 panel lengths where the kernel enables that approximation.
+
+Each repeat used a fresh process. Four modes ran sequentially in rotated order, with five repetitions per size. CPU frequency and operating-system caches were left at their normal settings. The measurements do not distinguish cold caches from warm caches. The 5,120-panel case was left out of the repeated sweep to keep the runtime and memory requirements bounded.
+
+- **Solver** measures elapsed time around `PlaneTask::run()` using a native monotonic clock. It includes any enabled logging, instrumentation and worker waits.
+- **Process** measures startup through child termination from Python and includes setup, solver execution and export. The first P0 pilot exposed roughly 50 ms steps from POSIX subprocess timeout polling. The runner now waits for child exit without polling, with a separate timeout watchdog. The results below come from the repeated sweep with that change. [Python subprocess wait documentation](https://docs.python.org/3.13/library/subprocess.html#subprocess.Popen.wait)
+- **Export** measures pressure serialization and write and the STL writer separately, with native monotonic clocks. Process time also includes driver setup and teardown. Binary and library checks, Python result parsing, and analytical comparisons occur outside the process timer.
+
+| Panels | Mode | Solver median [min–max], s | Process median [min–max], s | Median pressure / STL export, ms |
+|---:|---|---:|---:|---:|
+| 80 | compiled-out | 0.0220 [0.0215–0.0223] | 0.4626 [0.4523–0.4699] | 0.273 / 0.064 |
+| 80 | profile-off | 0.0231 [0.0225–0.0233] | 0.4567 [0.4505–0.4847] | 0.286 / 0.061 |
+| 80 | timing | 0.0226 [0.0214–0.0243] | 0.4585 [0.4530–0.4662] | 0.252 / 0.056 |
+| 80 | statistics | 0.0237 [0.0218–0.0246] | 0.4581 [0.4516–0.4669] | 0.264 / 0.061 |
+| 320 | compiled-out | 0.3194 [0.3161–0.3306] | 0.7600 [0.7517–0.7638] | 0.587 / 0.116 |
+| 320 | profile-off | 0.3195 [0.3159–0.3271] | 0.7631 [0.7493–0.7699] | 0.552 / 0.113 |
+| 320 | timing | 0.3203 [0.3108–0.3226] | 0.7505 [0.7419–0.7659] | 0.546 / 0.115 |
+| 320 | statistics | 0.3256 [0.3228–0.3275] | 0.7585 [0.7577–0.7682] | 0.540 / 0.113 |
+| 1,280 | compiled-out | 4.0364 [3.9837–4.0593] | 4.4993 [4.4307–4.5392] | 1.776 / 0.317 |
+| 1,280 | profile-off | 4.0524 [4.0281–4.0617] | 4.5125 [4.4855–4.5182] | 1.655 / 0.299 |
+| 1,280 | timing | 4.0390 [4.0250–4.1331] | 4.4866 [4.4823–4.5879] | 1.659 / 0.302 |
+| 1,280 | statistics | 4.0953 [4.0758–4.1029] | 4.5491 [4.5300–4.5744] | 1.654 / 0.300 |
+
+At 1,280 panels, timing and statistics changed the median solver elapsed time by -0.3% and +1.1% relative to runtime-off in the same profiling build. The runtime-off median was 0.4% higher than the compiled-out median. These are observations on this host and workload. The differences include run-to-run and build effects.
+
+Individual solver observations in run order, in seconds:
+
+| Panels | Mode | Repeat 1 | Repeat 2 | Repeat 3 | Repeat 4 | Repeat 5 |
+|---:|---|---:|---:|---:|---:|---:|
+| 80 | compiled-out | 0.0221 | 0.0220 | 0.0215 | 0.0223 | 0.0220 |
+| 80 | profile-off | 0.0226 | 0.0233 | 0.0225 | 0.0231 | 0.0233 |
+| 80 | timing | 0.0227 | 0.0243 | 0.0216 | 0.0214 | 0.0226 |
+| 80 | statistics | 0.0218 | 0.0246 | 0.0237 | 0.0232 | 0.0241 |
+| 320 | compiled-out | 0.3194 | 0.3306 | 0.3168 | 0.3161 | 0.3198 |
+| 320 | profile-off | 0.3159 | 0.3271 | 0.3187 | 0.3269 | 0.3195 |
+| 320 | timing | 0.3200 | 0.3203 | 0.3222 | 0.3108 | 0.3226 |
+| 320 | statistics | 0.3275 | 0.3228 | 0.3256 | 0.3241 | 0.3269 |
+| 1,280 | compiled-out | 3.9837 | 4.0593 | 4.0280 | 4.0373 | 4.0364 |
+| 1,280 | profile-off | 4.0485 | 4.0281 | 4.0617 | 4.0534 | 4.0524 |
+| 1,280 | timing | 4.0559 | 4.0265 | 4.0250 | 4.1331 | 4.0390 |
+| 1,280 | statistics | 4.0758 | 4.0953 | 4.1029 | 4.0925 | 4.0965 |
+
+The 60-row [local observation CSV](../runs/p0-mode-overhead-verified.csv) records the individual process, solver and export times, pressure errors, and run directories. Each manifest includes the source snapshot hash, effective numerical settings, compiler commands and linked-library identities. Reproduce the sweep from `research/`:
+
+```bash
+bash native/build-solver.sh baseline
+bash native/build-solver.sh profile
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run python benchmarks/measure_modes.py \
+  --repeat 5 --output runs/p0-mode-overhead-verified.csv
+FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
+```
+
+### Pressure verification
+
+Within each size, all 20 runs had the same solver mesh hash and byte-identical analytical comparison CSVs. The pressure equivalence is at native export precision. Separate before-and-after checks matched mesh and pressure comparison files for both 320-panel fixtures, a translated Gmsh TriLinear sphere (214 actual panels), and a 320-panel generated icosahedral TriUniform sphere.
+
+| Panels | Area-weighted RMS Cp error | Maximum absolute Cp error |
+|---:|---:|---:|
+| 80 | 0.066384 | 0.088967 |
+| 320 | 0.016782 | 0.030688 |
+| 1,280 | 0.006071 | 0.016120 |
+
+## Historical measurements
+
+The observations below predate P0. The historical process times used timeout polling and the instrumented runs enabled diagnostic logging.
+
 The sphere adapter was built against two local library trees. The baseline has no profiling symbols. The profile tree supports off, timing, statistics, and trace. Both use the same committed solver source and local OpenBLAS toolchain.
 
-## Numerical equivalence
+### Numerical equivalence
 
 At 80 TriLinear panels the exported comparison CSVs were byte-identical across the compiled-out baseline and all four runtime modes. This establishes equivalence at the native export precision. At 320 TriLinear panels with two flow5 threads, the parsed baseline and statistics outputs matched within absolute and relative tolerances of 1e-12 applied to the exported numbers. The 320-panel statistics run contained two distinct matrix worker lanes. Its counts summed to 102,400 ordered interactions. Scope identifiers, parent links, and interval containment were validated. The matrix captured at 80 panels had shape 240 × 240, with no nonfinite entries. Its independently recalculated mean matched the summary.
 
-## Overhead pilot
+### 80-panel overhead pilot
 
 The workload was the 80-panel linear sphere, one flow5 thread, with five repetitions in rotated mode order. Process wall time (`wall_seconds`) was measured from subprocess start through completion, excluding library identity checks. This includes process startup, project load or geometry generation, plane preparation, solver execution and export. Clean solver wall time (`solver_seconds`) is measured separately with one outer monotonic clock (`std::chrono::steady_clock`) around `PlaneTask::run`, with `task.outputToStdIO(false)` and no stage tracking or export inside that interval when instrumentation is `off` or compiled out.
 

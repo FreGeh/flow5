@@ -1,10 +1,10 @@
 # flow5 sphere benchmarks
 
-This directory contains a sphere benchmark and computational profiling tools for the enclosing flow5 checkout. The adapter loads the original sphere project and calls flow5's native solver and exporters.
+This directory contains a sphere benchmark and computational profiling tools for the enclosing flow5 checkout. The adapter loads the original sphere project or generates a sphere and calls flow5's native solver and exporters.
 
 ## Setup
 
-Build from a committed solver tree on the research branch. On Linux this requires qmake6, make, a C++20 compiler and development headers for Qt 6 Core, Gmsh, Open CASCADE and OpenBLAS.
+Build from the research worktree. On Linux this requires qmake6, make, a C++20 compiler and development headers for Qt 6 Core, Gmsh, Open CASCADE and OpenBLAS.
 
 ```bash
 cd research
@@ -13,7 +13,7 @@ bash native/build-solver.sh profile
 bash native/build-solver.sh baseline
 ```
 
-The two builds live in separate ignored directories. The profile build supports all modes, while the baseline compiles the instrumentation calls out. The runner verifies the recorded source trees, adapter hash and actual linked library identities before starting a project-backed simulation. Build again after changing solver source. Paths and library directories are resolved relative to `bench.toml` or `bench-baseline.toml`.
+The two builds live in separate ignored directories. The profile build supports all modes, while the baseline compiles the instrumentation calls out. The runner verifies the recorded source trees, adapter hash and actual linked library identities before starting a project-backed simulation. Build again after changing solver or adapter source. The build script recompiles library objects before sealing them, including after edits with preserved file timestamps. Existing runs remain readable. Builds made before seal schema 3 need a rebuild. Paths and library directories are resolved relative to `bench.toml` or `bench-baseline.toml`.
 
 The stock XML runner requires explicit plane definitions and the plane XML writer omits STL fuselages. The sphere adapter instead loads the bundled project through the public flow5 API. Rectangular-wing benchmarking remains future work.
 
@@ -38,11 +38,11 @@ By default, `--panels` selects a saved project fixture when it matches a configu
 - **`gmsh`** (`sizing_mode: approximate`, default for generated spheres): builds an analytical sphere (`radius > 0`, finite `center`) via Gmsh OpenCASCADE and targets `target_triangles >= 20` using characteristic element size $h = \sqrt{16\pi R^2 / (\sqrt{3} N)}$. The actual triangle count is recorded alongside the requested count.
 - **`icosahedral`** (`sizing_mode: exact`): uses `geom::makeSphere` and requires an exact $20 \cdot 4^k$ triangle count.
 
-Speed is in m/s, alpha in degrees, and threads is the flow5 thread limit. Beta is fixed at zero. Sphere settings use a thick, inviscid, fixed-speed analysis in double precision. BLAS thread limits are controlled by the linked library and process environment. Keep them fixed across a scaling experiment. The 5,120-panel linear case allocates a large dense system.
+Speed is in m/s, alpha in degrees, and threads is the flow5 thread limit. Beta is fixed at zero. Sphere settings use a thick, inviscid, fixed-speed analysis in double precision. Use `--blas-threads N` with OpenBLAS to set an independent LU thread limit. Without it, flow5 uses `--threads` for both assembly and LU. The driver reports the worker pool size and reads back the BLAS limit at LU. Keep both fixed across a profiling comparison. The 5,120-panel linear case allocates a large dense system.
 
 Each run writes a manifest, resolved inputs, the original calculation log and native exports, plus CSV and JSON results. Failures retain their directory and diagnostic output. `manifest.json` records `geometry`, `mesh_policy`, `requested_triangles`, `actual_triangles`, a deterministic SHA-256 `mesh_hash` over the solver's `TriMesh` vertices, `solver_seconds`, and `wall_seconds`. Matrix memory is the reported influence-matrix allocation in MiB. Stage durations retain printed zeroes and use null for recognized stages with no reported duration.
 
-The triangle text export labels its centroid as a control point. For linear Cp the reference averages analytical pressure over the three matched vertices. For uniform Cp the solver applies one panel velocity to all three slots and the comparison uses the panel centroid. The PyVista figure attaches error to the matching STL cells. Pressure comparison is marked unavailable when exported mesh data cannot be associated uniquely.
+The triangle text export labels its centroid as a control point. For linear Cp the reference averages analytical pressure over the three matched vertices. For uniform Cp the solver applies one panel velocity to all three slots and the comparison uses the panel centroid. The PyVista figure attaches error to the matching STL cells. A native run fails validation when exported mesh data cannot be associated uniquely. The original outputs and manifest remain available.
 
 ## Checks
 
@@ -70,11 +70,11 @@ uv run --group analysis jupyter lab notebooks/workflow.ipynb
 FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
 ```
 
-Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. Pass `--config bench-baseline.toml` to plot the compiled-out baseline runs on their own. In the profile build, `off` retains native logging, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds one explicitly selected full CSV capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
+Use the printed run directory name as `RUN_ID`. The baseline configuration writes to `runs-baseline/`. Standard scaling plots use runs with instrumentation off. Pass `--config bench-baseline.toml` to plot the compiled-out baseline runs on their own. Solver logs are quiet by default in every mode. Pass `--solver-log` to enable progress and native diagnostics with any instrumentation setting. In the profile build, `timing` adds scopes and LAPACK call metadata, and `statistics` also counts selected matrix interactions and summarizes observed arrays. `trace` adds one explicitly selected full CSV capture within a size limit. Supported captures are `matrix_before_lu`, `unit_rhs_x`, `source_strengths`, `doublet_strengths` and `pressure_coefficients`. The matrix capture is limited to 80 panels and occurs after wake assembly and before in-place factorization.
 
 The profile is versioned JSONL under `raw/profile.jsonl`. Elapsed scope times use a monotonic clock. Same-lane self time subtracts nested same-lane scopes. Parent elapsed time already includes waiting for workers. Adding worker elapsed times gives accumulated worker duration, never sequential elapsed time or CPU time. The instrumented timings include observer overhead.
 
-In this local flow5 build, `PanelAnalysis::LUfactorize` calls `openblas_set_num_threads` with flow5's thread limit. Consequently a prefixed `OPENBLAS_NUM_THREADS` does not independently constrain the LU call. Keep `--threads` fixed when comparing modes.
+OpenBLAS reads its thread environment on startup. Flow5 calls its thread setter again at LU using the assembly limit or the explicit override. See the [OpenBLAS runtime variables](https://www.openmathlib.org/OpenBLAS/docs/runtime_variables/).
 
 See the [source-linked workflow](docs/workflow.md) and [verification measurements](docs/measurements.md) for the scope of the pilot.
 
@@ -88,9 +88,11 @@ uv run bench inspect RUN_ID --details
 uv run bench sweep sphere --panels 80 --panels 320 --method linear --instrument timing
 ```
 
-A single run prints a compact report to stderr and its run directory to stdout, so shell scripts can capture the directory. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. Baseline runs display the timings available from the native flow5 log.
+A single run prints a compact report to stderr and its run directory to stdout, so shell scripts can capture the directory. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. With `--solver-log`, baseline runs also display timings from the native flow5 log.
 
-Process wall time (`wall_seconds`) includes subprocess startup, Gmsh initialization, project load or geometry generation/meshing, solver execution, and pressure/STL export. Clean solver wall time (`solver_seconds`) is measured with one outer `std::chrono::steady_clock` around `PlaneTask::run`; when instrumentation is `off` (including the compiled-out baseline build), `task.outputToStdIO(false)` disables progress/log emission during `PlaneTask::run`, and no stage tracking or export occurs inside that interval. Structured task wall time in `profile.jsonl` (`plane_task`) starts at `PlaneTask::run` when profiling is enabled. Stage timers use monotonic elapsed time around the actual work. The LU timer measures the factorization call, while pre-LU array statistics and CSV export appear as **Matrix observation**. Stage times are inclusive. Worker blocks can run concurrently and their times are already inside the assembly stage. Existing profiles preserve the timing boundaries used when they were recorded.
+Process wall time (`wall_seconds`) covers the native subprocess, including startup, project load or geometry generation, plane preparation, solver execution and export. The native driver uses `std::chrono::steady_clock` for `solver_seconds` around `PlaneTask::run` and measures `pressure_export_seconds` and `mesh_export_seconds` separately. Per-run timings include any enabled logging and instrumentation. Artifact analysis and binary verification run outside the process timer. [Measurement protocol](docs/measurements.md)
+
+The manifest records the effective panel and polar settings, assembly worker count, BLAS limit, numerical dependency hashes, compiler recipe, source revision and digests, CPU model and affinity, and selected environment variables. Dirty builds copy a compressed snapshot of the sealed solver and adapter source scopes into each run's `inputs/`. The recorded LU limit is the library's configured upper limit. Actual thread participation can depend on matrix size and the BLAS implementation.
 
 ## Guided menu
 

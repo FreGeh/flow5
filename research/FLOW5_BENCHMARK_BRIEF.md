@@ -12,39 +12,40 @@ The sphere provides a known reference for assessing numerical accuracy. Its pred
 
 | Capability | Current support |
 |---|---|
-| Geometry | Existing sphere project with 80, 320, 1,280, and 5,120 surface panels |
+| Geometry | Saved 80, 320, 1,280 and 5,120-panel meshes, plus generated Gmsh and icosahedral spheres |
 | Panel formulations | Triangular linear and triangular uniform |
 | Operating conditions | Configurable freestream speed in m/s and angle of attack in degrees. Fixed-speed, inviscid, thick-surface analysis with zero sideslip |
-| Execution controls | Configurable flow5 thread limit. OpenBLAS thread count is controlled separately through the environment |
+| Execution controls | Configurable assembly worker count and independent OpenBLAS LU limit. The solver records both effective values |
 | Experiment design | Single cases, sequential Cartesian sweeps, and repeated measurements |
 | Numerical outputs | Pressure coefficient \(C_p\), panel coordinates, normals, areas, and an STL mesh |
-| Performance outputs | Wall time, solver-reported stage times, element count, matrix dimension, and reported influence-matrix memory |
+| Performance outputs | Process, solver and export elapsed time, optional stage profiling, element count, matrix dimension and influence-matrix memory |
 | Analysis | Pressure comparison, spatial error, mesh convergence, runtime breakdown, and runtime and memory scaling |
 
 Configuration lives in [bench.toml](bench.toml). The primary analysis interface is the [sphere notebook](notebooks/sphere.ipynb).
 
 ## 3. Commands and the question each answers
 
-Run these commands from `flow5-research`. For first-time setup, build the adapter against the existing sibling flow5 build and install the locked Python environment. [Setup instructions](README.md)
+Run these commands from the research worktree’s `research/` directory. First build the two solver modes and install the locked Python environment. [Setup instructions](README.md)
 
 ```bash
 bash native/build-solver.sh profile
+bash native/build-solver.sh baseline
 uv sync --locked --group analysis
 ```
 
 ### A. What does flow5 give us for one operating point?
 
 ```bash
-OPENBLAS_NUM_THREADS=1 uv run bench run sphere \
-  --panels 320 --method linear --speed 20 --alpha 0 --threads 1
+uv run bench run sphere \
+  --panels 320 --method linear --speed 20 --alpha 0 --threads 1 --instrument timing
 ```
 
-The command prints the run directory. Open `raw/benchmark.log` to see which solver stages were timed and `results/sphere.csv` to trace each pressure prediction to its analytical reference and error. This is the best first live demonstration.
+The command prints the run directory. Open `raw/profile.jsonl` or run `bench inspect RUN_ID --details` to inspect measured stages and `results/sphere.csv` to trace each pressure prediction to its analytical reference and error. This is the best first live demonstration.
 
 ### B. How do mesh resolution and panel formulation affect accuracy?
 
 ```bash
-OPENBLAS_NUM_THREADS=1 uv run bench sweep sphere \
+uv run bench sweep sphere \
   --panels 80 --panels 320 \
   --method linear --method uniform \
   --speed 20 --alpha 0 --threads 1 --repeat 3
@@ -55,17 +56,17 @@ This runs **12 simulations** across four configurations. Area-weighted RMS measu
 ### C. How do accuracy, runtime, and memory scale across the full mesh family?
 
 ```bash
-OPENBLAS_NUM_THREADS=1 uv run bench sweep sphere \
+uv run bench sweep sphere \
   --panels 80 --panels 320 --panels 1280 --panels 5120 \
   --method linear --speed 20 --alpha 0 --threads 1
 ```
 
-This is the main refinement experiment. The existing 5,120-panel case took about one minute on the measured host and reported 1,800 MiB of influence-matrix memory. The notebook can show that saved result immediately during a presentation.
+This is the main refinement experiment. The historical 5,120-panel case took about one minute on the measured host and reported 1,800 MiB of influence-matrix memory. The notebook can show that saved result immediately during a presentation.
 
 ### D. Does a change in flow direction preserve the expected sphere behavior?
 
 ```bash
-OPENBLAS_NUM_THREADS=1 uv run bench sweep sphere \
+uv run bench sweep sphere \
   --panels 320 --method uniform \
   --speed 20 --alpha 0 --alpha 5 --threads 1
 ```
@@ -75,12 +76,12 @@ A sphere is rotationally symmetric. Changing angle of attack rotates the referen
 ### E. Which thread settings affect end-to-end performance?
 
 ```bash
-OPENBLAS_NUM_THREADS=1 uv run bench sweep sphere \
+uv run bench sweep sphere \
   --panels 1280 --method linear --speed 20 --alpha 0 \
-  --threads 1 --threads 2 --threads 4 --repeat 3
+  --threads 1 --threads 2 --threads 4 --blas-threads 1 --repeat 3
 ```
 
-This proposes a thread-scaling experiment. The tested OpenBLAS build sets its runtime thread count from flow5’s limit inside `LUfactorize`. The environment prefix sets the initial count and flow5 can override it at LU. This command therefore compares the combined effects of changing the flow5 setting. Those scaling measurements remain to be established.
+This sweep varies the flow5 worker count at a fixed OpenBLAS LU limit. To vary LU separately, repeat the same case with different `--blas-threads` values and compare the effective limits in the manifests.
 
 ### F. How do I review or present the outputs?
 
@@ -109,10 +110,12 @@ The run-specific command requires the saved run directory. A fresh sweep produce
 1. **Native solver integration.** A small C++ adapter loads the existing `sphere.fl5` project and calls flow5’s public analysis and export APIs. This preserves the STL fuselage geometry from the project. Python handles configuration, subprocess execution, sweeps, parsing, and analysis. The solver’s numerical source remains untouched.
 2. **Pressure validation.** The sphere reference is \(C_p=1-\tfrac94\sin^2\theta\), where \(\theta\) is the angle between the radial direction and the freestream axis. Flow5’s triangular pressure export reports one value per panel. For linear panels, the reference averages analytical \(C_p\) at the three matched vertices. For uniform panels, it evaluates the reference at the panel centroid. The comparison uses the exported STL and verifies the pressure-to-triangle correspondence.
 3. **Error analysis.** The tool computes numerical minus analytical \(C_p\) per panel. It uses NumPy and pandas for area-weighted RMS and maximum absolute error, Matplotlib for 2D figures, and PyVista for signed error on the actual mesh.
-4. **Performance measurement.** The tool parses flow5’s reported stage durations, including influence matrix assembly, LU factorization, and back substitution when reported. Python measures wall time separately, including process startup and export. A reported `0.000 s` and an unreported duration remain distinguishable. Memory is the solver-reported influence-matrix allocation in MiB. Peak process memory would require a separate measurement.
+4. **Performance measurement.** The tool parses flow5’s reported stage durations, including influence matrix assembly, LU factorization, and back substitution when reported. Python measures full process elapsed time, while the adapter measures solver and export elapsed time independently. Native logging is selectable independently of profiling. A reported `0.000 s` and an unreported duration remain distinguishable. Memory is the solver-reported influence-matrix allocation in MiB. Peak process memory would require a separate measurement.
 5. **Reproducibility.** Each run has its own `manifest.json`, `inputs/`, `raw/`, and `results/`. The manifest records the requested settings, command, input and binary hashes, relevant thread environment, host information, and run status. The raw log and exports remain available for independent checking. Failed runs retain their diagnostics.
 
-## 5. What the saved runs show
+## 5. Historical saved runs
+
+The table and observations below predate P0. The repeated P0 measurements and their operating conditions are documented separately. [Verification measurements](docs/measurements.md)
 
 For the **zero-angle linear series at 20 m/s**:
 

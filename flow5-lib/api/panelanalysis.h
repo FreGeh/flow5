@@ -137,6 +137,9 @@ class FL5LIB_EXPORT PanelAnalysis
 
         virtual void testResults(double alpha, double beta, double QInf) const = 0;
 
+        int assemblyThreadCount() const {return m_nBlocks;}
+        int effectiveLUThreadLimit() const {return m_LUThreadLimit;}
+        static bool setOpenBLASThreadOverride(int threads);
         static void setMaxThreadCount(int maxthreads) {s_MaxThreads=maxthreads;}
         static void setDoublePrecision(bool bDouble) {s_bDoublePrecision=bDouble;}
         static bool bDoublePrecision() {return s_bDoublePrecision;}
@@ -203,6 +206,8 @@ class FL5LIB_EXPORT PanelAnalysis
 
         static bool s_bDoublePrecision;
         static int s_MaxThreads;
+        static int s_OpenBLASThreadOverride;
+        int m_LUThreadLimit = 0;
 
 
     public:

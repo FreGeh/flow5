@@ -1,5 +1,7 @@
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,8 @@ from flow5bench.experiment import (
     DEFAULT_PROFILE_CONFIG,
     resolve_config_path,
 )
-from flow5bench.source_seal import compute_core_source_seal
+from flow5bench.runner import _wait_for_solver
+from flow5bench.source_seal import compute_core_source_seal, compute_driver_sources
 from flow5bench.terminal import format_runs, render_summary
 
 
@@ -50,6 +53,20 @@ def test_source_seal_tracks_dirty_edits_new_files_and_deletions(tmp_path: Path):
     deleted = compute_core_source_seal(tmp_path)
     assert deleted["dirty"] is True
     assert deleted["source_digest"] != added["source_digest"]
+
+
+def test_driver_seal_includes_new_native_headers(tmp_path: Path):
+    _git(tmp_path, "init")
+    native = tmp_path / "research/native"
+    native.mkdir(parents=True)
+    (native / "sphere.cpp").write_text("int main() {}\n")
+    before = compute_driver_sources(tmp_path)
+    header = native / "other.h"
+    header.write_text("#pragma once\n")
+    after = compute_driver_sources(tmp_path)
+    assert set(after) - set(before) == {"research/native/other.h"}
+    header.unlink()
+    assert compute_driver_sources(tmp_path) == before
 
 
 def test_resolve_config_path_explicit_baseline_vs_profile():
@@ -97,3 +114,19 @@ def test_terminal_displays_baseline_vs_profile_build_mode(tmp_path: Path):
     table = format_runs([run / "manifest.json" for run in runs])
     assert "clean-baseline" in table
     assert "profile-build" in table
+
+
+def test_solver_wait_enforces_timeout(tmp_path: Path):
+    with (
+        (tmp_path / "stdout.txt").open("wb") as stdout,
+        (tmp_path / "stderr.txt").open("wb") as stderr,
+        pytest.raises(subprocess.TimeoutExpired),
+    ):
+        _wait_for_solver(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            directory=tmp_path,
+            env=os.environ.copy(),
+            stdout=stdout,
+            stderr=stderr,
+            timeout=0.1,
+        )

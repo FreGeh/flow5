@@ -3,7 +3,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -11,6 +10,8 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "researchprofile.h"
 #include <gmsh.h>
 #include <api.h>
@@ -40,6 +41,7 @@ struct DriverOptions {
     double speed = 20.0;
     double alpha = 0.0;
     int threads = 1;
+    int blas_threads = 0;
     std::string output;
     bool quiet = false;
 };
@@ -73,47 +75,51 @@ DriverOptions parse_args(int argc, char **argv)
         opts.alpha = std::stod(argv[5]);
         opts.threads = std::stoi(argv[6]);
         opts.output = argv[7];
-        return opts;
-    }
+    } else {
+        auto require_value = [&](int &i, const std::string &flag) -> std::string {
+            if (i + 1 >= argc)
+                throw std::runtime_error("Missing value for " + flag);
+            return argv[++i];
+        };
 
-    auto require_value = [&](int &i, const std::string &flag) -> std::string {
-        if (i + 1 >= argc)
-            throw std::runtime_error("Missing value for " + flag);
-        return argv[++i];
-    };
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--source")
-            opts.source = require_value(i, arg);
-        else if (arg == "--project")
-            opts.project = require_value(i, arg);
-        else if (arg == "--plane")
-            opts.plane_name = require_value(i, arg);
-        else if (arg == "--geometry")
-            opts.geometry = require_value(i, arg);
-        else if (arg == "--radius")
-            opts.radius = std::stod(require_value(i, arg));
-        else if (arg == "--center")
-            opts.center = parse_center(require_value(i, arg));
-        else if (arg == "--mesh-policy")
-            opts.mesh_policy = require_value(i, arg);
-        else if (arg == "--target-triangles")
-            opts.target_triangles = std::stoi(require_value(i, arg));
-        else if (arg == "--method")
-            opts.method = require_value(i, arg);
-        else if (arg == "--speed")
-            opts.speed = std::stod(require_value(i, arg));
-        else if (arg == "--alpha")
-            opts.alpha = std::stod(require_value(i, arg));
-        else if (arg == "--threads")
-            opts.threads = std::stoi(require_value(i, arg));
-        else if (arg == "--output")
-            opts.output = require_value(i, arg);
-        else if (arg == "--quiet")
-            opts.quiet = true;
-        else
-            throw std::runtime_error("Unknown option: " + arg);
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--source")
+                opts.source = require_value(i, arg);
+            else if (arg == "--project")
+                opts.project = require_value(i, arg);
+            else if (arg == "--plane")
+                opts.plane_name = require_value(i, arg);
+            else if (arg == "--geometry")
+                opts.geometry = require_value(i, arg);
+            else if (arg == "--radius")
+                opts.radius = std::stod(require_value(i, arg));
+            else if (arg == "--center")
+                opts.center = parse_center(require_value(i, arg));
+            else if (arg == "--mesh-policy")
+                opts.mesh_policy = require_value(i, arg);
+            else if (arg == "--target-triangles")
+                opts.target_triangles = std::stoi(require_value(i, arg));
+            else if (arg == "--method")
+                opts.method = require_value(i, arg);
+            else if (arg == "--speed")
+                opts.speed = std::stod(require_value(i, arg));
+            else if (arg == "--alpha")
+                opts.alpha = std::stod(require_value(i, arg));
+            else if (arg == "--threads")
+                opts.threads = std::stoi(require_value(i, arg));
+            else if (arg == "--blas-threads") {
+                opts.blas_threads = std::stoi(require_value(i, arg));
+                if (opts.blas_threads < 1)
+                    throw std::runtime_error("BLAS thread limit must be positive");
+            }
+            else if (arg == "--output")
+                opts.output = require_value(i, arg);
+            else if (arg == "--quiet")
+                opts.quiet = true;
+            else
+                throw std::runtime_error("Unknown option: " + arg);
+        }
     }
 
     if (opts.output.empty() || opts.method.empty())
@@ -149,18 +155,38 @@ void write_driver_summary(
     int matrix_size,
     double matrix_memory_mib,
     const std::string &mesh_hash,
-    bool quiet_solver)
+    bool quiet_solver,
+    double pressure_export_seconds,
+    double mesh_export_seconds,
+    const PanelAnalysis &analysis,
+    const PlanePolar &polar)
 {
     std::ofstream out(path);
-    out << std::setprecision(17);
-    out << "{\n"
-        << "  \"solver_seconds\": " << solver_seconds << ",\n"
-        << "  \"actual_triangles\": " << actual_triangles << ",\n"
-        << "  \"matrix_size\": " << matrix_size << ",\n"
-        << "  \"influence_matrix_memory_mib\": " << matrix_memory_mib << ",\n"
-        << "  \"mesh_hash\": \"" << mesh_hash << "\",\n"
-        << "  \"quiet_solver\": " << (quiet_solver ? "true" : "false") << "\n"
-        << "}\n";
+    const int lu_limit = analysis.effectiveLUThreadLimit();
+    const QJsonObject numerical{
+        {"precision", PanelAnalysis::bDoublePrecision() ? "double" : "single"},
+        {"quadrature_order", Panel3::quadratureOrder()},
+        {"integral_method", Panel3::usingNintcheuFataMethod() ? "nintcheu-fata" : "alternate"},
+        {"far_field_panel_lengths", Panel3::RFF()},
+        {"boundary_condition", polar.bDirichlet() ? "dirichlet" : "neumann"},
+        {"thin_surfaces", polar.bThinSurfaces()},
+        {"viscous", polar.isViscous()},
+        {"vorton_wake", polar.bVortonWake()},
+        {"assembly_threads", analysis.assemblyThreadCount()},
+        {"lu_thread_limit", lu_limit > 0 ? QJsonValue(lu_limit) : QJsonValue(QJsonValue::Null)},
+    };
+    const QJsonObject summary{
+        {"solver_seconds", solver_seconds},
+        {"pressure_export_seconds", pressure_export_seconds},
+        {"mesh_export_seconds", mesh_export_seconds},
+        {"actual_triangles", actual_triangles},
+        {"matrix_size", matrix_size},
+        {"influence_matrix_memory_mib", matrix_memory_mib},
+        {"mesh_hash", QString::fromStdString(mesh_hash)},
+        {"quiet_solver", quiet_solver},
+        {"numerical_settings", numerical},
+    };
+    out << QJsonDocument(summary).toJson().toStdString();
     out.close();
     if (!out)
         throw std::runtime_error("Could not write driver_summary.json");
@@ -222,6 +248,8 @@ int main(int argc, char **argv)
 
             PanelAnalysis::setMaxThreadCount(opts.threads);
             PanelAnalysis::setDoublePrecision(true);
+            if (!PanelAnalysis::setOpenBLASThreadOverride(opts.blas_threads))
+                throw std::runtime_error("--blas-threads requires an OpenBLAS build");
         }
         PlaneTask task;
         {
@@ -242,13 +270,18 @@ int main(int argc, char **argv)
         if (task.planeOppList().size() != 1)
             throw std::runtime_error("Expected one fresh operating point");
 
-        const int matrix_size = task.panelAnalysis() ? task.panelAnalysis()->matSize() : 0;
+        const auto *analysis = task.panelAnalysis();
+        if (!analysis)
+            throw std::runtime_error("Expected a panel analysis");
+        const int matrix_size = analysis->matSize();
         const double elem_bytes = PanelAnalysis::bDoublePrecision() ? 8.0 : 4.0;
         const double matrix_memory_mib =
             static_cast<double>(matrix_size) * static_cast<double>(matrix_size) * elem_bytes / 1048576.0;
 
         const auto *opp = task.planeOppList().front();
         std::filesystem::path output(opts.output);
+        using Clock = std::chrono::steady_clock;
+        const auto pressure_start = Clock::now();
         std::string main_data, panel_data;
         {
             FL5_SCOPE("export_pressure");
@@ -260,11 +293,14 @@ int main(int argc, char **argv)
             if (!pressure)
                 throw std::runtime_error("Could not write pressure export");
         }
+        const auto pressure_end = Clock::now();
         auto stl = QString::fromStdString((output / "mesh.stl").string());
         int mesh_result = 0;
+        const auto mesh_start = Clock::now();
         FL5_TIMED("export_mesh", mesh_result = io::exportTriMeshToSTL(stl, 1.0, plane->triMesh()));
+        const auto mesh_end = Clock::now();
         if (mesh_result < 0)
-            std::cerr << "Could not write STL export\n";
+            throw std::runtime_error("Could not write STL export");
 
         write_driver_summary(
             output / "driver_summary.json",
@@ -273,7 +309,11 @@ int main(int argc, char **argv)
             matrix_size,
             matrix_memory_mib,
             mesh_hash,
-            opts.quiet
+            opts.quiet,
+            std::chrono::duration<double>(pressure_end - pressure_start).count(),
+            std::chrono::duration<double>(mesh_end - mesh_start).count(),
+            *analysis,
+            *polar
         );
         return 0;
     } catch (const std::exception &error) {

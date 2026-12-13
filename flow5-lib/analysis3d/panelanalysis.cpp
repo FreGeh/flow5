@@ -62,6 +62,18 @@
 
 bool PanelAnalysis::s_bDoublePrecision(true);
 int PanelAnalysis::s_MaxThreads(1);
+int PanelAnalysis::s_OpenBLASThreadOverride(0);
+
+bool PanelAnalysis::setOpenBLASThreadOverride(int threads)
+{
+#ifdef OPENBLAS
+    if(threads < 0) return false;
+    s_OpenBLASThreadOverride = threads;
+    return true;
+#else
+    return threads == 0;
+#endif
+}
 
 std::vector<Vector3d> PanelAnalysis::s_DebugPts;
 std::vector<Vector3d> PanelAnalysis::s_DebugVecs;
@@ -202,10 +214,12 @@ void PanelAnalysis::releasePanelArrays()
 bool PanelAnalysis::LUfactorize()
 {
 #ifdef OPENBLAS
-    openblas_set_num_threads(s_MaxThreads);
+    openblas_set_num_threads(s_OpenBLASThreadOverride > 0 ? s_OpenBLASThreadOverride : s_MaxThreads);
+    m_LUThreadLimit = openblas_get_num_threads();
 
 #elif defined INTEL_MKL
     MKL_Set_Num_Threads_Local(s_MaxThreads);
+    m_LUThreadLimit = mkl_get_max_threads();
 #endif
 
     lapack_int n = matSize();
