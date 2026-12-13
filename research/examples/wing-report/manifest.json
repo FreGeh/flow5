@@ -1,0 +1,113 @@
+{
+  "schema_version": 2,
+  "benchmark": "wing",
+  "spec": {
+    "panels": 128,
+    "method": "linear",
+    "speed": 20.0,
+    "alpha": 5.0,
+    "threads": 2
+  },
+  "geometry": {
+    "kind": "wing",
+    "source": "generated"
+  },
+  "mesh_policy": {
+    "policy": "structured",
+    "target_triangles": 128,
+    "sizing_mode": "approximate"
+  },
+  "requested_triangles": 128,
+  "actual_triangles": 128,
+  "family": "wing-structured",
+  "precision": "double",
+  "potential_backend": "reference",
+  "requested_blas_threads": 1,
+  "instrumentation": {
+    "mode": "statistics",
+    "capture": null,
+    "max_depth": null,
+    "stages": [],
+    "counters": true,
+    "array_statistics": true
+  },
+  "quiet_solver": true,
+  "status": "succeeded",
+  "host": {
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "cpu": "",
+    "logical_cpus": 16,
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "cpu_model": "AMD Ryzen 7 7840HS with Radeon 780M Graphics"
+  },
+  "wall_seconds": 0.17097133100105566,
+  "solver_seconds": 0.111854354,
+  "pressure_export_seconds": 0.000357625,
+  "mesh_export_seconds": 8.754e-05,
+  "numerical_settings": {
+    "assembly_threads": 2,
+    "boundary_condition": "dirichlet",
+    "far_field_panel_lengths": 10,
+    "integral_method": "nintcheu-fata",
+    "lu_thread_limit": 1,
+    "precision": "double",
+    "quadrature_order": 5,
+    "thin_surfaces": true,
+    "viscous": false,
+    "vorton_wake": false
+  },
+  "aerodynamics": {
+    "cdi": 0.007158434707690851,
+    "cl": 0.38145535776516387
+  },
+  "mesh_hash": "16335e1981fc009b7075baeae78a23535670da6e6706be006cb0174311691d3d",
+  "mesh": "raw/mesh.stl",
+  "returncode": 0,
+  "solver_build": {
+    "schema_version": 3,
+    "mode": "profile",
+    "revision": "9200b504dc2c6c8e2c63322906f0ba3840489c7d",
+    "source_digest": "6aec224c66ab53bc6580b525de7fdd331370eaee2cbe87c91fe4fd040eb942b7",
+    "source_file_count": 346,
+    "dirty_worktree": false,
+    "driver_sha256": "b480d725a7e04f830085cfad40f6d5c79872acf02b6ef271f734483c34144984",
+    "driver_sources": {
+      "research/native/build-solver.sh": "0f13986c2db61b81fcde60d516226f8aae1f23d4263d6686e4531957d3d9d29b",
+      "research/native/build.sh": "287e663df222529990c47c5c4a39a151dcfcde4557d4b482cedcb6b9a8311567",
+      "research/native/mesh_identity.cpp": "a76c2e79aa7b1844cf41b52b143080a2c94004b86293330cd7b853cb3cedbfcc",
+      "research/native/mesh_identity.h": "45a4e91894ea0ff98f1fbe84c53b3ee01c0a53151040fe9e9bbb071c3948e0ae",
+      "research/native/seal-build.py": "c9ef07cadc586c56e3ffa1d20e8dd67483bbba3ec974b67d900c00c86601d3e1",
+      "research/native/simulation.cpp": "ef724ec870732331acc255874a3112dfd0ad05fa17512a3463c8b59942b19d24",
+      "research/native/simulation.h": "660aa79ca5f6daba69afac7f831645dcb7cf6f61b39a0142d1e0ec182a32b091",
+      "research/native/sphere.cpp": "b7ca7453a51d000d97e96f546782a9f6db9fe12a68f070d98c31bd4c02a53cdd",
+      "research/native/sphere_geometry.cpp": "9ff10f79e3af7401e2b269dea20689eef4ac04bb5571136fd6a9f5cd731eabd7",
+      "research/native/sphere_geometry.h": "0377661123853ce872e35923a275570778e019669478ddca6e5e334e3337b918",
+      "research/native/wing_geometry.cpp": "80fdc35bad734863613ed9e9d6edfd12de63707e59b0d624d02a86ebc57c019b",
+      "research/native/wing_geometry.h": "08799982e3054005f6dc0408016918c21b6beb625f70318a24c59d8d9e8e7016",
+      "research/src/flow5bench/source_seal.py": "422aa96320433848deb6540a510bbe0cdfa49ca1db062c70972c749d70b0025f"
+    },
+    "libraries": {
+      "libXFoil.so.1": "42904e5b307dfffc5c5f7f3204bf3f5825a91f9995d47ce144eabb08fb5660dc",
+      "libflow5-lib.so.1": "31976c48e69eae6800c6e10193299a199430b5ce3ed72dd3d6aaefa63aad7e6c",
+      "libflow5-io-lib.so.1": "0679e6f07b2916cd354a070669da04425cba40a7ecc63cc8aba899a7f7314c60"
+    },
+    "qmake": "6.10.2"
+  }
+}

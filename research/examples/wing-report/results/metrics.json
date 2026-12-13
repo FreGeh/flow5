@@ -1,0 +1,6 @@
+{
+  "elements": 128,
+  "matrix_size": 384,
+  "influence_matrix_memory_mib": 1.125,
+  "stages": []
+}

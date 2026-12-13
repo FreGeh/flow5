@@ -10,8 +10,8 @@ import pandas as pd
 from .profile import interaction_counts, read_profile
 
 DRIVER_STAGES = {
-    "load_project": "Load sphere project",
-    "generate_geometry": "Generate sphere geometry",
+    "load_project": "Load project",
+    "generate_geometry": "Generate geometry",
     "prepare_plane": "Prepare plane geometry",
     "configure_analysis": "Configure analysis",
     "export_pressure": "Export pressure results",

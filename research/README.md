@@ -135,6 +135,8 @@ The manifest records the effective panel and polar settings, assembly worker cou
 
 ## Offline solver reports and Perfetto
 
+[View an example wing report and preview](examples/wing-report/README.md).
+
 From `research/`, pass a run ID from `bench runs` or the run directory returned by `bench run`.
 
 ```bash
