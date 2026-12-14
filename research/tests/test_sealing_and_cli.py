@@ -200,21 +200,30 @@ def test_trace_default_uses_latest_run_with_profile(saved_runs, monkeypatch):
     assert result.stdout.strip() == str(profiled / "trace.perfetto.json")
 
 
-def test_profile_timing_indents_each_scope_under_its_parent():
+def test_profile_timing_groups_legacy_scopes_under_their_parent():
     from flow5bench.terminal import _profile_timing
 
     scopes = [
-        {"id": 1, "parent": 0, "name": "plane_task", "elapsed_ns": 10_000_000},
-        {"id": 2, "parent": 1, "name": "influence_matrix", "elapsed_ns": 8_000_000},
-        {"id": 3, "parent": 2, "name": "matrix_block", "elapsed_ns": 6_000_000},
-        {"id": 4, "parent": 2, "name": "matrix_block", "elapsed_ns": 5_000_000},
-        {"id": 5, "parent": 1, "name": "previously_unlisted", "elapsed_ns": 100_000},
+        (1, 0, "plane_task", 0, 10_000_000),
+        (2, 1, "influence_matrix", 0, 8_000_000),
+        (3, 2, "matrix_block", 0, 6_000_000),
+        (4, 2, "matrix_block", 2_000_000, 5_000_000),
+        (5, 1, "previously_unlisted", 8_000_000, 100_000),
     ]
-    rows = [{"kind": "scope", **scope} for scope in reversed(scopes)]
-    assert _profile_timing(rows)[2:7] == [
-        "  Solver task  10.000 ms",
-        "    Influence matrix assembly  8.000 ms",
-        "      Matrix worker block  6.000 ms",
-        "      Matrix worker block  5.000 ms",
-        "    Previously unlisted  0.100 ms",
+    rows = [
+        {
+            "kind": "scope",
+            "id": id_,
+            "parent": parent,
+            "name": name,
+            "start_ns": start,
+            "elapsed_ns": elapsed,
+        }
+        for id_, parent, name, start, elapsed in reversed(scopes)
+    ]
+    assert [line.split(" · ", 1)[0] for line in _profile_timing(rows, 0.02)[2:6]] == [
+        "  Solver task  10.000 ms wall (50.0%)",
+        "    Influence matrix assembly  8.000 ms wall (80.0%)",
+        "      Matrix worker block  7.000 ms wall (87.5%)",
+        "    Previously unlisted  0.100 ms wall (1.0%)",
     ]

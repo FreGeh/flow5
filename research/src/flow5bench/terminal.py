@@ -1,13 +1,13 @@
 """Compact reports from persisted runs, independent of plotting and Jupyter."""
 
 import json
-from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from .profile import interaction_counts, read_profile
+from .timings import Timing, TimingHierarchy, parent_share
 
 DRIVER_STAGES = {
     "load_project": "Load project",
@@ -111,24 +111,38 @@ def timing_label(name: str) -> str:
     return TIMING_LABELS.get(name, name.replace("_", " ").capitalize())
 
 
-def _profile_timing(rows: list[dict]) -> list[str]:
-    children: defaultdict[int, list[dict]] = defaultdict(list)
-    scopes = (row for row in rows if row["kind"] == "scope")
-    for row in sorted(scopes, key=lambda row: row["id"]):
-        children[row["parent"]].append(row)
+def timing_statistics(node: Timing) -> str:
+    count = len(node.durations)
+    return (
+        f"{count:,} {'call' if count == 1 else 'calls'} · "
+        f"total {duration(node.total_seconds)} · "
+        f"mean {duration(node.total_seconds / count)} · "
+        f"min {duration(min(node.durations) / 1e9)} · "
+        f"max {duration(max(node.durations) / 1e9)}"
+    )
 
-    lines = ["", "Recorded timings · elapsed wall time"]
 
-    def show_children(parent: int, depth: int) -> None:
-        for scope in children.get(parent, ()):
-            label = timing_label(scope["name"])
-            elapsed = duration(scope["elapsed_ns"] / 1e9)
-            lines.append(f"{'  ' * depth}{label}  {elapsed}")
-            show_children(scope["id"], depth + 1)
+def _profile_timing(rows: list[dict], process_seconds: float) -> list[str]:
+    hierarchy = TimingHierarchy(
+        (row for row in rows if row["kind"] == "scope"), timing_label
+    )
+    lines = ["", "Recorded timings · grouped by stage and parent"]
 
-    show_children(0, 1)
+    def show_children(nodes: tuple[Timing, ...], depth: int, parent: float) -> None:
+        for node in nodes:
+            share = parent_share(node.seconds, parent)
+            lines.append(
+                f"{'  ' * depth}{node.title}  {duration(node.seconds)} wall "
+                f"({share}) · {timing_statistics(node)}"
+            )
+            show_children(node.children, depth + 1, node.seconds)
+
+    show_children(hierarchy.roots(), 1, process_seconds)
     lines.extend(
-        ["", "Each duration includes its subtimings. Parallel scopes can overlap."]
+        [
+            "",
+            "Wall time counts overlapping intervals once. Total sums inclusive call durations.",
+        ]
     )
     return lines
 
@@ -237,7 +251,7 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
     profile = directory / "raw/profile.jsonl"
     if profile.is_file():
         rows = read_profile(profile, mode)
-        lines.extend(_profile_timing(rows))
+        lines.extend(_profile_timing(rows, data.get("wall_seconds") or 0))
         counts = interaction_counts(rows)
         if counts:
             lines.append(

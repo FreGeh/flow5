@@ -9,6 +9,7 @@ import pandas as pd
 
 from .profile import interaction_counts, read_profile
 from .terminal import DRIVER_STAGES, PROFILE_STAGES, read_json
+from .timings import interval_union
 
 PHASES = {
     "Setup": (
@@ -33,17 +34,6 @@ def label(stage: str) -> str:
     return DRIVER_STAGES.get(
         stage, PROFILE_STAGES.get(stage, stage.replace("_", " ").capitalize())
     ).strip()
-
-
-def interval_union(rows: list[dict]) -> int:
-    total = 0
-    end = 0
-    for start, stop in sorted(
-        (r["start_ns"], r["start_ns"] + r["elapsed_ns"]) for r in rows
-    ):
-        total += max(0, stop - max(start, end))
-        end = max(end, stop)
-    return total
 
 
 @dataclass
