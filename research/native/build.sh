@@ -9,7 +9,7 @@ qt_flags=$(pkg-config --cflags --libs Qt6Core)
 # pkg-config emits individual compiler arguments separated by spaces.
 read -r -a qt <<< "$qt_flags"
 command=("${CXX:-g++}" -std=c++20 -O2 -fPIC "${profile_flags[@]}" \
-  -I"$flow/flow5-lib/api" -I"$flow/flow5-io-lib/api" -I/usr/include/opencascade \
+  -I"$flow/flow5-lib/api" -I"$flow/flow5-lib/kernels" -I"$flow/flow5-io-lib/api" -I/usr/include/opencascade \
   "$repo/native/sphere.cpp" "$repo/native/simulation.cpp" "$repo/native/mesh_identity.cpp" \
   "$repo/native/sphere_geometry.cpp" "$repo/native/wing_geometry.cpp" -o "$build/sphere-native" \
   -L"$build/flow5-lib" -L"$build/flow5-io-lib" \

@@ -1,8 +1,9 @@
 """Resolve benchmark inputs relative to the machine configuration."""
 
 import math
+import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -159,6 +160,41 @@ class Numerics:
 
 
 @dataclass(frozen=True)
+class KernelSelection:
+    """Implementation names passed to the native kernel registry."""
+
+    doublet: str = "cpu"
+    source: str = "cpu"
+    quadrature: str = "cpu"
+
+    def __post_init__(self):
+        for kind in ("doublet", "source", "quadrature"):
+            name = getattr(self, kind)
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+                raise ValueError(f"Invalid {kind} kernel name: {name!r}")
+
+    def with_overrides(
+        self, overrides: list[str] | None = None, legacy: PotentialBackend | None = None
+    ) -> "KernelSelection":
+        choices = {}
+        for override in overrides or ():
+            kind, separator, name = override.partition("=")
+            if not separator or kind not in {"doublet", "source", "quadrature"}:
+                raise ValueError(
+                    f"Expected --kernel KIND=IMPLEMENTATION, got {override!r}"
+                )
+            if kind in choices:
+                raise ValueError(f"Select the {kind} kernel only once")
+            choices[kind] = name
+        if legacy is not None:
+            doublet = "cpu" if legacy == "reference" else legacy
+            if "doublet" in choices and choices["doublet"] != doublet:
+                raise ValueError("--potential-backend and --kernel doublet disagree")
+            choices["doublet"] = doublet
+        return replace(self, **choices)
+
+
+@dataclass(frozen=True)
 class AnalysisConfig:
     """Solver formulation and operating-point configuration."""
 
@@ -166,11 +202,20 @@ class AnalysisConfig:
     speed: float = 20.0
     alpha: float = 0.0
     threads: int = 1
-    potential_backend: PotentialBackend = "reference"
+    potential_backend: str = "reference"
     surface: Surface = "thick"
     wake_streamwise_panels: int | None = None
     numerics: Numerics = Numerics()
     additional_alphas: tuple[float, ...] = ()
+    kernels: KernelSelection | None = None
+
+    @property
+    def selected_kernels(self) -> KernelSelection:
+        return self.kernels or KernelSelection(
+            doublet="cpu"
+            if self.potential_backend == "reference"
+            else self.potential_backend
+        )
 
     @property
     def alphas(self) -> tuple[float, ...]:
@@ -185,10 +230,10 @@ class AnalysisConfig:
             raise ValueError("Unknown surface formulation")
         if self.wake_streamwise_panels is not None and self.wake_streamwise_panels < 1:
             raise ValueError("Wake panel count must be positive")
-        if self.potential_backend not in {"reference", "cpu-batched"}:
-            raise ValueError(
-                f"Unknown doublet potential backend: {self.potential_backend}"
-            )
+        selection = self.selected_kernels
+        backend = "reference" if selection.doublet == "cpu" else selection.doublet
+        object.__setattr__(self, "kernels", selection)
+        object.__setattr__(self, "potential_backend", backend)
         if self.threads < 1:
             raise ValueError("Panel count and thread limit must be positive")
         if (
@@ -208,12 +253,14 @@ class CaseSpec:
     analysis: AnalysisConfig
 
     def __post_init__(self):
-        if self.analysis.potential_backend == "cpu-batched" and (
+        if self.analysis.selected_kernels != KernelSelection() and (
             self.analysis.surface != "thick"
             or self.analysis.method != "linear"
             or self.analysis.numerics.matrix_precision != "fp64"
         ):
-            raise ValueError("cpu-batched requires thick TriLinear panels in FP64")
+            if self.analysis.selected_kernels.doublet == "cpu-batched":
+                raise ValueError("cpu-batched requires thick TriLinear panels in FP64")
+            raise ValueError("Alternate kernels require thick TriLinear panels in FP64")
         if self.geometry.kind == "sphere":
             numerics = self.analysis.numerics
             if numerics.chordwise_panels is not None or (
@@ -313,6 +360,7 @@ class Config:
     meshes: dict[int, Mesh]
     sphere_driver: Path | None
     numerics: Numerics = Numerics()
+    kernels: KernelSelection = KernelSelection()
 
 
 def load_config(path: Path) -> Config:
@@ -323,6 +371,12 @@ def load_config(path: Path) -> Config:
         return (path.parent / value).resolve()
 
     flow = data["flow5"]
+    try:
+        kernels = KernelSelection(**data.get("kernels", {}))
+    except TypeError as error:
+        raise ValueError(
+            "Expected [kernels] with doublet, source, and quadrature names"
+        ) from error
     return Config(
         resolve(flow["executable"]),
         tuple(map(resolve, flow.get("library_dirs", []))),
@@ -341,4 +395,5 @@ def load_config(path: Path) -> Config:
         },
         resolve(flow["sphere_driver"]) if "sphere_driver" in flow else None,
         Numerics(**data.get("numerics", {})),
+        kernels,
     )

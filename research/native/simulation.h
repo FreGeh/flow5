@@ -4,6 +4,7 @@
 #include <vector>
 #include <QJsonObject>
 #include <enums_objects.h>
+#include <kernels.h>
 
 class PlaneXfl;
 
@@ -19,7 +20,7 @@ struct AnalysisOptions {
     double far_field = 10.0;
     double wake_length = 30.0;
     double wake_growth = 1.1;
-    bool batched_doublet = false;
+    flow5::kernels::Selection kernels;
     int wake_streamwise_panels = 0;
 };
 

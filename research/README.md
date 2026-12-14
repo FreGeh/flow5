@@ -102,7 +102,38 @@ uv run bench kernel "$pairs" --output runs/p2-kernels-1280.json
 uv run bench run sphere --panels 320 --method linear --potential-backend cpu-batched --baseline
 ```
 
-`reference` is the default. `cpu-batched` is available for the FP64 thick-surface TriLinear sphere and is recorded in the manifest. The same option works with `bench sweep` and with P2 kernel-reference capture. The batched strategy caches a receiver's quadrature points and weights for its whole emitter row. The existing potential evaluator supplies the self, coplanar, far-field and analytical branches. The source RHS, wake and LAPACK stages retain their existing solver calls. [P3 measurements](docs/measurements.md#p3-cpu-batched-doublet-potential)
+The CPU reference evaluator is the default. Kernel implementations can be selected independently on `bench run` or `bench sweep`:
+
+```bash
+uv run bench run sphere --panels 1280 --kernel doublet=cpu-batched --kernel source=cpu --kernel quadrature=cpu
+```
+
+Set defaults in the benchmark TOML:
+
+```toml
+[kernels]
+doublet = "cpu"
+source = "cpu"
+quadrature = "cpu"
+```
+
+`cpu-batched` is available for FP64 thick TriLinear cases. It reuses quadrature data across a receiver row. The original `--potential-backend reference|cpu-batched` remains a doublet-selection alias. The manifest records all three implementations in `kernels`. Unsupported names fail explicitly.
+
+The shared kernel contracts and equations are in [kernels.h](../flow5-lib/kernels/kernels.h). The solver supplies one receiver and its ordered emitters per call, with worker-owned scratch space reused across rows. The default CPU evaluators fuse their contraction loops to preserve their original arithmetic. An alternate contraction receives the receiver's weights and all emitter point samples as a batch. [P3 measurements](docs/measurements.md#p3-cpu-batched-doublet-potential)
+
+### Q.ANT quadrature prototype
+
+```bash
+uv run bench run sphere --panels 80 --kernel quadrature=qant-model
+```
+
+`qant-model` is an experimental host implementation based on the Q.ANT Photonic Primer's zero-noise GEMM. It rounds the contraction inputs and output to BF16, using the existing FP64 contraction for accumulation. The matrix and solve remain in FP64. Compare pressure and solver results against `--kernel quadrature=cpu` to see the effect of quantization.
+
+To try the same tensor layout with the actual Q.ANT SDK, use an interpreter with the toolkit wheel, NumPy, and `ml_dtypes` installed. The standalone probe calls SDK `linear_fprop` and reports the maximum absolute difference from an FP64 reference. It works with the SDK's standalone CPU build or a configured device.
+
+```bash
+python benchmarks/qant_quadrature.py --device-id 0
+```
 
 ## Checks
 

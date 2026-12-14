@@ -74,6 +74,7 @@ def benchmark_kernels(
                 "-O2",
                 "-fPIC",
                 f"-I{root / 'flow5-lib/api'}",
+                f"-I{root / 'flow5-lib/kernels'}",
                 "-I/usr/include/opencascade",
                 str(source),
                 "-o",
@@ -106,7 +107,7 @@ def benchmark_kernels(
                         "capture_sha256": sha256(capture),
                         "benchmark_source_sha256": sha256(source),
                         "quadrature_interface_sha256": sha256(
-                            source.with_name("quadrature_contract.h")
+                            root / "flow5-lib/kernels/kernels.h"
                         ),
                         "benchmark_binary_sha256": sha256(binary),
                         "compiler": subprocess.check_output(

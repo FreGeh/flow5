@@ -180,7 +180,16 @@ def run(
         int | None,
         typer.Option(help="Override the BLAS thread limit for factorization."),
     ] = None,
-    potential_backend: PotentialBackend = "reference",
+    potential_backend: Annotated[
+        PotentialBackend | None,
+        typer.Option(help="Legacy alias for selecting the doublet kernel."),
+    ] = None,
+    kernel: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Select KIND=IMPLEMENTATION. Repeat for doublet, source, and quadrature."
+        ),
+    ] = None,
     surface: Annotated[
         Surface, typer.Option(help="Thick Dirichlet panels or thin wing panels.")
     ] = "thick",
@@ -262,7 +271,7 @@ def run(
             speed=speed,
             alpha=alpha,
             threads=threads,
-            potential_backend=potential_backend,
+            kernels=settings.kernels.with_overrides(kernel, potential_backend),
             surface=surface,
             span=span,
             chord=chord,
@@ -340,7 +349,16 @@ def sweep(
         int | None,
         typer.Option(help="Override the BLAS thread limit for factorization."),
     ] = None,
-    potential_backend: PotentialBackend = "reference",
+    potential_backend: Annotated[
+        PotentialBackend | None,
+        typer.Option(help="Legacy alias for selecting the doublet kernel."),
+    ] = None,
+    kernel: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Select KIND=IMPLEMENTATION. Repeat for doublet, source, and quadrature."
+        ),
+    ] = None,
     surface: Annotated[
         Surface, typer.Option(help="Thick Dirichlet panels or thin wing panels.")
     ] = "thick",
@@ -409,7 +427,7 @@ def sweep(
             speeds=speed,
             alphas=alpha,
             threads=threads,
-            potential_backend=potential_backend,
+            kernels=settings.kernels.with_overrides(kernel, potential_backend),
             surface=surface,
             span=span,
             chord=chord,

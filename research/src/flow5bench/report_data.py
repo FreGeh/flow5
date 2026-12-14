@@ -249,6 +249,8 @@ def stage_documentation(run: Run, path: tuple[str, ...], source):
                     and run.backend == "reference"
                 ):
                     selected.append(("Reference assembly source", doc))
+                elif potential and "P3LinAnalysis::makePotentialBlock" in title:
+                    selected.append(("Receiver-row assembly source", doc))
                 elif (
                     potential
                     and run.backend == "cpu-batched"

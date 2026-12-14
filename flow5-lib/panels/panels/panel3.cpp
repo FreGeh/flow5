@@ -27,6 +27,7 @@
 
 
 #include <panel3.h>
+#include <kernels.h>
 #include "researchprofile.h"
 
 #include <constants.h>
@@ -2451,59 +2452,8 @@ void Panel3::scalarProductDoubletPotential(Panel3 const &DoubletPanel, bool bSel
 void Panel3::doubletPotentialBatch(std::span<const Panel3> emitters, int selfIndex,
                                    std::span<DoubletBlock> blocks) const
 {
-    assert(emitters.size() == blocks.size());
-    assert(selfIndex == -1 || (selfIndex >= 0 && std::size_t(selfIndex) < emitters.size()));
-    struct Point {
-        Vector3d position;
-        std::array<double, 3> weights;
-    };
-    std::vector<Point> quadrature;
-    quadrature.reserve(s_gq.points().size());
-    for (std::size_t i = 0; i < s_gq.points().size(); ++i)
-    {
-        const auto &q = s_gq.points()[i];
-        const double x = m_Sl[0].x*(1.0-q.x-q.y) + m_Sl[1].x*q.x + m_Sl[2].x*q.y;
-        const double y = m_Sl[0].y*(1.0-q.x-q.y) + m_Sl[1].y*q.x + m_Sl[2].y*q.y;
-        Point point;
-        localToGlobalPosition(x, y, 0.0, point.position.x, point.position.y, point.position.z);
-        for (int k = 0; k < 3; ++k)
-            point.weights[k] = basis(x, y, k) * s_gq.weights()[i];
-        quadrature.push_back(point);
-    }
-
-    auto evaluate = [&](std::size_t j) {
-        auto &block = blocks[j];
-        block.fill(0.0);
-        const bool self = int(j) == selfIndex;
-        for (const auto &point : quadrature)
-        {
-            double phi[3]{};
-            emitters[j].doubletBasisPotential(point.position, self, phi, true);
-            for (int k = 0; k < 3; ++k)
-                for (int l = 0; l < 3; ++l)
-                    block[3*k+l] += point.weights[k] * phi[l];
-        }
-        for (double &value : block) value *= m_Area;
-    };
-
-    FL5_OBSERVE(
-        const bool captureRow = selfIndex >= 0 && emitters.size() <= 5120 &&
-            researchprofile::kernelPairs() && selfIndex % ((emitters.size() + 79) / 80) == 0;
-    )
-    for (std::size_t j = 0; j < emitters.size(); ++j)
-    {
-        FL5_OBSERVE(
-            if (captureRow && researchprofile::selectedPair(selfIndex, int(j), int(emitters.size())))
-            {
-                researchprofile::PairSample sample;
-                evaluate(j);
-                sample.write("doublet_potential", selfIndex, int(j),
-                             *this, emitters[j], blocks[j].data(), blocks[j].size());
-                continue;
-            }
-        )
-        evaluate(j);
-    }
+    flow5::kernels::Workspace work;
+    flow5::kernels::cpuBatchedDoublet()({*this, emitters, selfIndex, true}, blocks, {}, work);
 }
 
 

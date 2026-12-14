@@ -250,6 +250,7 @@ class FL5LIB_EXPORT Panel3 : public Panel
         static void setQualityFactor(double qualityfactor) {s_Quality=qualityfactor;}
 
         static void makeGQCoeffs();
+        static const GQTriangle &quadratureRule() {return s_gq;}
 
     public:
         Vector3d m_Sl[3];                 /**< The three triangle vertices, in local coordinates */

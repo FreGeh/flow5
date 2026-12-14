@@ -117,7 +117,16 @@ def run_case(
 ) -> Path:
     case = spec if isinstance(spec, CaseSpec) else spec.to_case_spec()
     if isinstance(spec, RunSpec):
-        case = replace(case, analysis=replace(case.analysis, numerics=config.numerics))
+        selection = config.kernels
+        if spec.potential_backend != "reference":
+            selection = selection.with_overrides(legacy=spec.potential_backend)
+        case = replace(
+            case,
+            analysis=replace(
+                case.analysis, numerics=config.numerics, kernels=selection
+            ),
+        )
+    kernels = asdict(case.analysis.selected_kernels)
     numerics = case.analysis.numerics
     alphas = case.analysis.alphas
     if len(alphas) > 1 and instrument == "trace":
@@ -127,6 +136,14 @@ def run_case(
         and numerics.matrix_precision != "fp64"
     ):
         raise ValueError("Kernel captures require FP64")
+    if capture in {"kernel_pairs", "kernel_reference"} and (
+        kernels["doublet"] not in {"cpu", "cpu-batched"}
+        or kernels["source"] != "cpu"
+        or kernels["quadrature"] != "cpu"
+    ):
+        raise ValueError(
+            "Kernel captures require CPU source and quadrature and CPU or CPU-batched doublet"
+        )
     if blas_threads is not None and blas_threads < 1:
         raise ValueError("BLAS thread limit must be positive")
     if instrument == "off" and (
@@ -208,6 +225,7 @@ def run_case(
         "requested_wake_streamwise_panels": case.analysis.wake_streamwise_panels,
         "requested_blas_threads": blas_threads,
         "potential_backend": case.analysis.potential_backend,
+        "kernels": kernels,
         "instrumentation": {
             "mode": instrument,
             "capture": capture,
@@ -316,7 +334,8 @@ def run_case(
                     str(raw),
                 ]
             )
-            command.extend(["--potential-backend", case.analysis.potential_backend])
+            for kind, implementation in kernels.items():
+                command.extend(["--kernel", f"{kind}={implementation}"])
             command.extend(numerics.native_arguments(wing=case.geometry.kind == "wing"))
             for alpha in alphas[1:]:
                 command.extend(["--operating-alpha", str(alpha)])
@@ -338,8 +357,10 @@ def run_case(
                 raise ValueError(
                     "Runtime numerical options and angle series require the native benchmark driver"
                 )
-            if case.analysis.potential_backend != "reference":
-                raise ValueError("cpu-batched requires the native benchmark driver")
+            if any(name != "cpu" for name in kernels.values()):
+                raise ValueError(
+                    "Alternate kernels require the native benchmark driver"
+                )
             assert mesh is not None
             legacy_spec = RunSpec(
                 case.mesh.target_triangles,
@@ -481,6 +502,13 @@ def run_case(
             build_lock = None
         manifest["returncode"] = returncode
         if returncode:
+            stderr = (
+                (raw / "stderr.txt").read_text(errors="replace").strip().splitlines()
+            )
+            if stderr:
+                raise ValueError(
+                    f"Native solver exited with status {returncode}: {stderr[-1]}"
+                )
             raise subprocess.CalledProcessError(returncode, command)
 
         observations = []
@@ -516,6 +544,8 @@ def run_case(
             if field in driver_summary:
                 manifest[field] = driver_summary[field]
         if driver_mode:
+            if driver_summary.get("kernels") != kernels:
+                raise ValueError("Driver used different kernel implementations")
             if (
                 driver_summary.get("potential_backend")
                 != case.analysis.potential_backend

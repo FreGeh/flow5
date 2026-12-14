@@ -38,7 +38,7 @@ struct DriverOptions {
     std::string mesh_policy = "gmsh"; // "gmsh" or "icosahedral"
     int target_triangles = 80;
     std::string method;
-    std::string potential_backend = "reference";
+    flow5::kernels::Selection kernels;
     double speed = 20.0;
     double alpha = 0.0;
     bool alpha_specified = false;
@@ -121,7 +121,25 @@ DriverOptions parse_args(int argc, char **argv)
             else if (arg == "--method")
                 opts.method = require_value(i, arg);
             else if (arg == "--potential-backend")
-                opts.potential_backend = require_value(i, arg);
+            {
+                const auto name = require_value(i, arg);
+                if (name != "reference" && name != "cpu-batched")
+                    throw std::runtime_error("Unknown doublet potential backend: " + name);
+                opts.kernels.doublet = name == "reference" ? "cpu" : name;
+            }
+            else if (arg == "--kernel")
+            {
+                const auto setting = require_value(i, arg);
+                const auto separator = setting.find('=');
+                const auto kind = setting.substr(0, separator);
+                if (separator == std::string::npos || separator + 1 == setting.size())
+                    throw std::runtime_error("Expected --kernel KIND=IMPLEMENTATION");
+                const auto name = setting.substr(separator + 1);
+                if (kind == "doublet") opts.kernels.doublet = name;
+                else if (kind == "source") opts.kernels.source = name;
+                else if (kind == "quadrature") opts.kernels.quadrature = name;
+                else throw std::runtime_error("Unknown kernel kind: " + kind);
+            }
             else if (arg == "--speed")
                 opts.speed = std::stod(require_value(i, arg));
             else if (arg == "--alpha") {
@@ -171,8 +189,6 @@ DriverOptions parse_args(int argc, char **argv)
         throw std::runtime_error("Missing required --method or --output");
     if (opts.method != "linear" && opts.method != "uniform")
         throw std::runtime_error("Unknown triangle method: " + opts.method);
-    if (opts.potential_backend != "reference" && opts.potential_backend != "cpu-batched")
-        throw std::runtime_error("Unknown doublet potential backend: " + opts.potential_backend);
     if (!std::isfinite(opts.speed) || opts.speed <= 0.0 || !std::isfinite(opts.alpha))
         throw std::runtime_error("Expected positive finite speed and finite alpha");
     if (opts.threads < 1)
@@ -283,7 +299,7 @@ int main(int argc, char **argv)
             *plane, opts.thin_surfaces, {method, opts.speed, alphas, opts.quadrature_order,
              opts.integration_method == "nintcheu-fata", opts.matrix_precision == "fp64",
              opts.far_field, opts.wake_length, opts.wake_growth,
-             opts.potential_backend == "cpu-batched", opts.wake_streamwise_panels},
+             opts.kernels, opts.wake_streamwise_panels},
             {opts.threads, opts.blas_threads, opts.quiet}, output);
         std::ofstream summary(output / "driver_summary.json");
         summary << QJsonDocument(result).toJson().toStdString();

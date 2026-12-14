@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include "../kernels/kernels.h"
+
 #include <vector>
 
 #include <task3d.h>
@@ -74,7 +76,8 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
 
         void getVelocityVector(Vector3d const &C, double coreradius, bool bMultiThread, Vector3d &velocity) const;
 
-        void setBatchedDoubletPotential(bool enabled) {m_bBatchedDoubletPotential = enabled;}
+        void setBatchedDoubletPotential(bool enabled) {m_kernelSelection.doublet = enabled ? "cpu-batched" : "cpu";}
+        void setKernels(const flow5::kernels::Selection &selection) {m_kernelSelection = selection;}
         void setComputeDerivatives(bool b) {m_bDerivatives=b;}
 
         void run() override;
@@ -90,7 +93,7 @@ class FL5LIB_EXPORT PlaneTask : public Task3d
         static void setViscInitVTwist(bool bInit) {s_bViscInitTwist=bInit;}
 
     private:
-        bool m_bBatchedDoubletPotential = false;
+        flow5::kernels::Selection m_kernelSelection;
         bool T123458Loop();
         bool T6Loop();
         bool T7Loop();

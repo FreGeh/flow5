@@ -306,7 +306,7 @@ bool PlaneTask::initializeTask()
             // make the node normals on the fly
             // node normals are required to compute local Cp coefficients at nodes
             auto *analysis = new P3LinAnalysis;
-            analysis->setBatchedDoubletPotential(m_bBatchedDoubletPotential);
+            analysis->setKernels(m_kernelSelection);
             m_pP3A = analysis;
             m_pPA = m_pP3A;
         }

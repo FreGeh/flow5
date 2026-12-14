@@ -1,4 +1,4 @@
-#include "quadrature_contract.h"
+#include <kernels.h>
 
 #include <benchmark/benchmark.h>
 
@@ -144,7 +144,7 @@ double checkPair(const Pair &pair, const Panels &panels, const QJsonArray &expec
 // data. Point transforms and potential evaluations are setup, outside timing.
 struct QuadratureProduct {
     std::vector<std::array<double, 3>> weights;
-    std::vector<std::array<double, 3>> potentials;
+    std::vector<double> potentials;
 };
 
 QuadratureProduct prepareProduct(const Pair &pair, const Panels &panels,
@@ -154,7 +154,7 @@ QuadratureProduct prepareProduct(const Pair &pair, const Panels &panels,
     const auto points = rule.weights().size();
     require(branches.size() == points, "Unexpected quadrature size");
     product.weights.resize(points);
-    product.potentials.resize(points);
+    product.potentials.resize(3 * points);
     const auto &receiver = panels[pair.row].value();
     const auto &emitter = panels[pair.column].value();
     for (std::size_t q = 0; q < product.weights.size(); ++q) {
@@ -164,14 +164,16 @@ QuadratureProduct prepareProduct(const Pair &pair, const Panels &panels,
         const auto local = receiver.globalToLocalPosition(point);
         for (int k = 0; k < 3; ++k)
             product.weights[q][k] = receiver.area() * rule.weights()[q] * receiver.basis(local.x, local.y, k);
-        emitter.doubletBasisPotential(point, pair.self, product.potentials[q].data(), true);
+        emitter.doubletBasisPotential(point, pair.self, product.potentials.data() + 3 * q, true);
     }
     return product;
 }
 
 std::array<double, 9> contract(const QuadratureProduct &product)
 {
-    return flow5_research::contract_potentials<3, 3>(product.weights, product.potentials);
+    std::array<double, 9> block;
+    flow5::kernels::contractCpu({product.weights, product.potentials, block, 3});
+    return block;
 }
 
 template<class Evaluate>
@@ -234,15 +236,13 @@ void timeRows(benchmark::State &state, const Panels &panels,
     std::vector<Panel3::DoubletBlock> blocks(largest->emitters.size());
     std::size_t next = 0;
     std::int64_t pairs = 0;
+    flow5::kernels::Workspace workspace;
+    const auto &kernel = batched ? flow5::kernels::cpuBatchedDoublet() : flow5::kernels::cpu().doublet;
     for (auto _ : state) {
         const auto &row = rows[next];
         const auto &receiver = panels[row.receiver].value();
         const auto size = row.emitters.size();
-        if (batched)
-            receiver.doubletPotentialBatch(row.emitters, row.self, std::span(blocks).first(size));
-        else
-            for (std::size_t j = 0; j < size; ++j)
-                receiver.scalarProductDoubletPotential(row.emitters[j], int(j) == row.self, blocks[j].data());
+        kernel({receiver, row.emitters, row.self}, std::span(blocks).first(size), {}, workspace);
         benchmark::DoNotOptimize(blocks.data());
         benchmark::ClobberMemory();
         pairs += size;

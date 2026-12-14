@@ -218,6 +218,9 @@ macx {
 
 
 include (flow5-lib.pri)
+INCLUDEPATH += ./kernels
+HEADERS += kernels/kernels.h
+SOURCES += kernels/kernels.cpp kernels/cpu.cpp kernels/qant.cpp
 
 
 

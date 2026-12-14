@@ -62,18 +62,28 @@ P3LinAnalysis::P3LinAnalysis() : P3Analysis()
 }
 
 
+void P3LinAnalysis::setKernels(const flow5::kernels::Selection &selection)
+{
+    m_kernels = flow5::kernels::resolve(selection);
+    m_customDoublet = selection.doublet != "cpu" || selection.quadrature != "cpu";
+}
+
 void P3LinAnalysis::makeInfluenceMatrix()
 {
-    if (m_bBatchedDoubletPotential &&
-        (!s_bDoublePrecision || !m_pPolar3d->bDirichlet() ||
-         m_pPolar3d->bGroundEffect() || m_pPolar3d->bFreeSurfaceEffect() ||
+    m_potentialRows = m_pPolar3d->bDirichlet() &&
+        !m_pPolar3d->bGroundEffect() && !m_pPolar3d->bFreeSurfaceEffect() &&
+        std::none_of(m_Panel3.begin(), m_Panel3.end(), [](const Panel3 &panel) {
+            return panel.isMidPanel();
+        });
+    if (m_customDoublet &&
+        (!m_potentialRows || !s_bDoublePrecision ||
          std::any_of(m_Panel3.begin(), m_Panel3.end(), [](const Panel3 &panel) {
-             return panel.isMidPanel() || panel.isNullTriangle() || panel.area() <= 0 ||
+             return panel.isNullTriangle() || panel.area() <= 0 ||
                     !std::isfinite(panel.area());
          })))
     {
         m_bMatrixError = true;
-        traceStdLog("Batched doublet potential requires valid thick FP64 Dirichlet panels without reflections.");
+        traceStdLog("Selected doublet or quadrature kernel requires valid thick FP64 Dirichlet panels without reflections.");
         return;
     }
     P3Analysis::makeInfluenceMatrix();
@@ -81,9 +91,10 @@ void P3LinAnalysis::makeInfluenceMatrix()
 
 /**
  * @stage{matrix_block}
- * The batched thick-surface path caches receiver quadrature data for each row and writes nine coefficients per emitting triangle.
+ * Evaluate a receiver row of thick-surface doublet blocks and scatter each
+ * row-major 3-by-3 block into the influence matrix.
  */
-void P3LinAnalysis::makeBatchedPotentialBlock(int iBlock)
+void P3LinAnalysis::makePotentialBlock(int iBlock)
 {
     FL5_OBSERVE(researchprofile::MatrixBlockCounts counts;)
     const int panels = nPanels();
@@ -94,25 +105,33 @@ void P3LinAnalysis::makeBatchedPotentialBlock(int iBlock)
     if (first >= last) return;
 
     std::vector<Panel3::DoubletBlock> blocks(panels);
+    flow5::kernels::Workspace workspace;
     // The base assembly resets and reads this flag outside the joined workers.
     std::atomic_ref<bool> failed(m_bMatrixError);
     for (int i = first; i < last && !isCancelled() && !failed.load(); ++i)
     {
-        m_Panel3[i].doubletPotentialBatch(m_Panel3, i, blocks);
+        m_kernels.doublet({m_Panel3[i], m_Panel3, i, s_bDoublePrecision}, blocks,
+                          m_kernels.quadrature, workspace);
         FL5_OBSERVE(if (counts.values) counts.values->potentialPairs += panels;)
         for (int j = 0; j < panels; ++j)
         {
-            if (!std::all_of(blocks[j].begin(), blocks[j].end(),
-                             [](double value) { return std::isfinite(value); }))
+            const auto &block = blocks[j];
+            const bool invalid = m_customDoublet
+                ? !std::all_of(block.begin(), block.end(), [](double value) { return std::isfinite(value); })
+                : std::isnan(block[0]) || std::isnan(block[1]) || std::isnan(block[2]);
+            if (invalid)
             {
                 failed.store(true);
-                traceStdLog(std::format("Nonfinite batched doublet block ({}, {}).", i, j));
+                traceStdLog(std::format("Nonfinite doublet block ({}, {}).", i, j));
                 return;
             }
             for (int k = 0; k < 3; ++k)
             {
-                auto *row = m_aijd.data() + std::size_t(3*i+k) * order + 3*j;
-                std::copy_n(blocks[j].data() + 3*k, 3, row);
+                const auto offset = std::size_t(3*i+k) * order + 3*j;
+                if (s_bDoublePrecision)
+                    std::copy_n(block.data() + 3*k, 3, m_aijd.data() + offset);
+                else
+                    std::copy_n(block.data() + 3*k, 3, m_aijf.data() + offset);
             }
         }
     }
@@ -124,9 +143,9 @@ void P3LinAnalysis::makeBatchedPotentialBlock(int iBlock)
  */
 void P3LinAnalysis::makeMatrixBlock(int iBlock)
 {
-    if (m_bBatchedDoubletPotential)
+    if (m_potentialRows)
     {
-        makeBatchedPotentialBlock(iBlock);
+        makePotentialBlock(iBlock);
         return;
     }
     FL5_OBSERVE(
@@ -542,9 +561,18 @@ void P3LinAnalysis::makeRHSBlock(int iBlock, double *RHS, std::vector<Vector3d> 
     double SP[] = {0,0,0}; // the 3 scalar products for a given panel
     Vector3d VPanel3, Normal;
 
+    std::vector<flow5::kernels::SourceBlock> sourceBlocks;
+    flow5::kernels::Workspace workspace;
     for(int i3=iStart; i3<iMax; i3++)
     {
         Panel3 const &p3i = m_Panel3.at(i3);
+        const bool potential = m_pPolar3d->bDirichlet() && !p3i.isMidPanel();
+        if (potential)
+        {
+            sourceBlocks.resize(nPanels());
+            m_kernels.source({p3i, m_Panel3, i3, false}, sourceBlocks,
+                             m_kernels.quadrature, workspace);
+        }
         Normal = normals ? normals[i3] : p3i.normal();
 
         VPanel3 = VField.at(i3);
@@ -572,13 +600,13 @@ void P3LinAnalysis::makeRHSBlock(int iBlock, double *RHS, std::vector<Vector3d> 
             }
             else
             {
-                if(m_pPolar3d->bNeumann() || p3i.isMidPanel())
+                if(!potential)
                 {
                     p3i.scalarProductSourceVelocity(p3k, i3==k3, SP);
                 }
                 else
                 {
-                    p3i.scalarProductSourcePotential(p3k, i3==k3, SP);
+                    std::copy_n(sourceBlocks[k3].data(), 3, SP);
                 }
 
                 double sigma = sourceStrength(p3k.normal(), VPanel3);
@@ -914,11 +942,6 @@ void P3LinAnalysis::computeOnBodyCp(const double VFreeStream, const std::vector<
  */
 void P3LinAnalysis::makeUnitRHSBlock(int iBlock)
 {
-    FL5_OBSERVE(
-        const bool capturePairs = researchprofile::kernelPairs() && s_bDoublePrecision
-            && nPanels() <= 5120;
-        const int rowStride = (nPanels() + 79) / 80;
-    )
     int blockSize = int(nPanels()/m_nBlocks) +1;
     int iStart = iBlock*blockSize;
     int maxRows = nPanels();
@@ -934,10 +957,18 @@ void P3LinAnalysis::makeUnitRHSBlock(int iBlock)
     double sigma=0;
 
     int iStation = 0;
+    std::vector<flow5::kernels::SourceBlock> sourceBlocks;
+    flow5::kernels::Workspace workspace;
     for(int i3=iStart; i3<iMax; i3++)
     {
         Panel3 const &p3i = m_Panel3.at(i3);
-        FL5_OBSERVE(const bool sampleRow = capturePairs && i3 % rowStride == 0;)
+        const bool potential = m_pPolar3d->bDirichlet() && !p3i.isMidPanel();
+        if (potential)
+        {
+            sourceBlocks.resize(nPanels());
+            m_kernels.source({p3i, m_Panel3, i3, s_bDoublePrecision}, sourceBlocks,
+                             m_kernels.quadrature, workspace);
+        }
         leverarm_i3.set(p3i.CoG()-m_pPolar3d->CoG());
 
         int row = 3*i3;
@@ -976,20 +1007,13 @@ void P3LinAnalysis::makeUnitRHSBlock(int iBlock)
             }
             else
             {
-                if(m_pPolar3d->bNeumann() || p3i.isMidPanel())
+                if(!potential)
                 {
                     p3i.scalarProductSourceVelocity(p3k, i3==k3, SP);
                 }
                 else
                 {
-                    FL5_OBSERVE(
-                        if (sampleRow && researchprofile::selectedPair(i3, k3, nPanels())) {
-                            researchprofile::PairSample sample;
-                            p3i.scalarProductSourcePotential(p3k, i3==k3, SP);
-                            sample.write("source_potential", i3, k3, p3i, p3k, SP, 3);
-                        } else
-                    )
-                    p3i.scalarProductSourcePotential(p3k, i3==k3, SP);
+                    std::copy_n(sourceBlocks[k3].data(), 3, SP);
                 }
 
                 sigma = sourceStrength(p3k.normal(), Vx);

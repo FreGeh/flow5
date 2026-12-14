@@ -218,3 +218,21 @@ All 268 triangle centroids matched on spanwise reflection within 1 µm. On thick
 A sixth-order Carley capture from the thick wing replayed 380 doublet and 380 source interactions with zero difference in the direct CPU evaluations. The separately benchmarked outer-product contraction agreed within 8.33 × 10⁻¹⁷ absolute. The batched body blocks agreed within 4.17 × 10⁻¹⁷ absolute. The contraction interface accepts preweighted receiver basis values and emitter potentials in matching quadrature-point order, and returns a receiver-major block. Geometry transforms, analytic potential evaluation and data transfer sit outside that timing boundary.
 
 In six alternating solver runs per backend on the 80-triangle sphere, the reference median was 13.364 ms with quartiles 12.983–13.650 ms. The batched median was 13.495 ms with quartiles 13.321–13.671 ms. These cohorts overlap.
+
+### Kernel dispatch refactor check
+
+The dispatch refactor was checked on the bundled 320-panel sphere with one solver
+thread, thick TriLinear panels, FP64, and the same numerical settings. Each
+median below uses five runs before and five runs after the refactor on the same
+host. Values are solver wall time in milliseconds.
+
+| Build and mode | Doublet kernel | Before | After | Change |
+| --- | --- | ---: | ---: | ---: |
+| Baseline, instrumentation off | CPU | 316.73 | 321.06 | +1.4% |
+| Baseline, instrumentation off | CPU batched | 304.04 | 303.37 | −0.2% |
+| Profile, timing | CPU | 332.22 | 320.02 | −3.7% |
+| Profile, timing | CPU batched | 308.10 | 312.97 | +1.6% |
+
+All exported sphere pressure values matched exactly between the corresponding
+pre-refactor and post-refactor runs. The timings are short local samples with
+normal run-to-run variation.

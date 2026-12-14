@@ -8,6 +8,7 @@ from .config import (
     AnalysisConfig,
     CaseSpec,
     Config,
+    KernelSelection,
     MeshPolicy,
     MeshPolicyKind,
     Numerics,
@@ -85,7 +86,8 @@ def resolve_case_spec(
     speed: float,
     alpha: float | None,
     threads: int,
-    potential_backend: PotentialBackend = "reference",
+    potential_backend: PotentialBackend | None = None,
+    kernels: KernelSelection | None = None,
     surface: Surface = "thick",
     span: float | None = None,
     chord: float | None = None,
@@ -99,7 +101,7 @@ def resolve_case_spec(
         speed=speed,
         alpha=default_alpha if alpha is None else alpha,
         threads=threads,
-        potential_backend=potential_backend,
+        kernels=kernels or settings.kernels.with_overrides(legacy=potential_backend),
         surface=surface,
         wake_streamwise_panels=wake_streamwise_panels,
         numerics=numerics or settings.numerics,
@@ -175,7 +177,8 @@ def resolve_sweep_specs(
     speeds: list[float] | None,
     alphas: list[float] | None,
     threads: list[int] | None,
-    potential_backend: PotentialBackend = "reference",
+    potential_backend: PotentialBackend | None = None,
+    kernels: KernelSelection | None = None,
     surface: Surface = "thick",
     span: float | None = None,
     chord: float | None = None,
@@ -197,6 +200,7 @@ def resolve_sweep_specs(
             alpha=angle,
             threads=limit,
             potential_backend=potential_backend,
+            kernels=kernels,
             surface=surface,
             span=span,
             chord=chord,
@@ -242,6 +246,9 @@ def restore_case(manifest: dict) -> CaseSpec:
     analysis = manifest["analysis"].copy()
     numerics = Numerics(**analysis.pop("numerics"))
     alphas = tuple(analysis.pop("additional_alphas"))
+    selection = analysis.pop("kernels", None)
+    if selection is not None:
+        analysis["kernels"] = KernelSelection(**selection)
     return CaseSpec(
         geometry,
         MeshPolicy(**manifest["mesh_policy"]),

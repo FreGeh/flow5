@@ -158,3 +158,68 @@ def test_thick_wing_default_and_potential_backend(tmp_path: Path):
         runs.append((wing, primary))
     assert runs[0][0] == pytest.approx(runs[1][0], rel=1e-10, abs=1e-12)
     pd.testing.assert_frame_equal(runs[0][1], runs[1][1], rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.skipif(
+    os.environ.get("FLOW5_PROFILE_TEST") != "1", reason="requires the profile driver"
+)
+def test_independent_kernel_selection(tmp_path: Path):
+    config = load_config(Path("bench.toml"))
+    cfg = tmp_path / "kernels.toml"
+    cfg.write_text(
+        f"[flow5]\nexecutable = {json.dumps(str(config.executable))}\n"
+        f"sphere_driver = {json.dumps(str(config.sphere_driver))}\n"
+        f"library_dirs = {json.dumps(list(map(str, config.library_dirs)))}\n"
+        f"[paths]\nruns = {json.dumps(str(tmp_path / 'runs'))}\n"
+        '[kernels]\ndoublet = "cpu-batched"\nsource = "cpu"\nquadrature = "cpu"\n'
+    )
+    common = [
+        "run",
+        "sphere",
+        "--panels",
+        "80",
+        "--config",
+        str(cfg),
+        "--source",
+        "generated",
+        "--mesh-policy",
+        "icosahedral",
+        "--instrument",
+        "timing",
+    ]
+    runner = CliRunner()
+    result = runner.invoke(app, common)
+    assert result.exit_code == 0, (result.stderr, result.exception)
+    run = Path(result.stdout.strip())
+    assert json.loads((run / "manifest.json").read_text())["kernels"] == {
+        "doublet": "cpu-batched",
+        "source": "cpu",
+        "quadrature": "cpu",
+    }
+    reference = runner.invoke(app, [*common, "--kernel", "doublet=cpu"])
+    assert reference.exit_code == 0, (reference.stderr, reference.exception)
+    reference_run = Path(reference.stdout.strip())
+    actual = json.loads((run / "manifest.json").read_text())
+    expected = json.loads((reference_run / "manifest.json").read_text())
+    for name in ("cl", "cdi"):
+        assert actual["aerodynamics"][name] == pytest.approx(
+            expected["aerodynamics"][name], abs=1e-12
+        )
+    modeled = runner.invoke(app, [*common, "--kernel", "quadrature=qant-model"])
+    assert modeled.exit_code == 0, (modeled.stderr, modeled.exception)
+    modeled_run = Path(modeled.stdout.strip())
+    assert json.loads((modeled_run / "manifest.json").read_text())["kernels"] == {
+        "doublet": "cpu-batched",
+        "source": "cpu",
+        "quadrature": "qant-model",
+    }
+    import pandas as pd
+
+    cpu_cp = pd.read_csv(run / "results/sphere.csv")["cp"]
+    model_cp = pd.read_csv(modeled_run / "results/sphere.csv")["cp"]
+    max_difference = (cpu_cp - model_cp).abs().max()
+    assert 0 < max_difference < 0.05
+
+    unknown = runner.invoke(app, [*common, "--kernel", "source=qant"])
+    assert unknown.exit_code == 1
+    assert "Unsupported source kernel: qant" in unknown.stderr

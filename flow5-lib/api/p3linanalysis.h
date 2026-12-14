@@ -25,6 +25,7 @@
 #pragma once
 
 #include "p3analysis.h"
+#include "../kernels/kernels.h"
 
 class Panel3;
 
@@ -37,7 +38,13 @@ class FL5LIB_EXPORT P3LinAnalysis : public P3Analysis
         bool isTriUniMethod() const override {return false;}
         bool isTriLinMethod() const override {return true;}
 
-        void setBatchedDoubletPotential(bool enabled) {m_bBatchedDoubletPotential = enabled;}
+        void setBatchedDoubletPotential(bool enabled)
+        {
+            flow5::kernels::Selection selection;
+            if (enabled) selection.doublet = "cpu-batched";
+            setKernels(selection);
+        }
+        void setKernels(const flow5::kernels::Selection &selection);
         void makeInfluenceMatrix() override;
         void makeSourceInfluenceMatrix();
         void sourceToRHS(const std::vector<double> &sigma, std::vector<double> &RHS);
@@ -67,8 +74,10 @@ class FL5LIB_EXPORT P3LinAnalysis : public P3Analysis
         void testResults(double alpha, double beta, double QInf) const override;
 
     private:
-        bool m_bBatchedDoubletPotential = false;
-        void makeBatchedPotentialBlock(int iBlock);
+        flow5::kernels::Set m_kernels = flow5::kernels::cpu();
+        bool m_customDoublet = false;
+        bool m_potentialRows = false;
+        void makePotentialBlock(int iBlock);
 
     protected:
         std::vector<float> m_bijf;    /**< the source influence matrix in single precision */

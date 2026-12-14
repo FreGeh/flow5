@@ -30,7 +30,7 @@ QJsonObject simulation_summary(
     double matrix_memory_mib,
     const std::string &mesh_hash,
     bool quiet_solver,
-    bool batched_doublet,
+    const flow5::kernels::Selection &kernels,
     const QJsonArray &operating_points,
     double pressure_export_seconds,
     double mesh_export_seconds,
@@ -55,7 +55,12 @@ QJsonObject simulation_summary(
     };
     return {
         {"schema_version", 1},
-        {"potential_backend", batched_doublet ? "cpu-batched" : "reference"},
+        {"potential_backend", QString::fromStdString(kernels.doublet == "cpu" ? "reference" : kernels.doublet)},
+        {"kernels", QJsonObject{
+            {"doublet", QString::fromStdString(kernels.doublet)},
+            {"source", QString::fromStdString(kernels.source)},
+            {"quadrature", QString::fromStdString(kernels.quadrature)},
+        }},
         {"aerodynamics", operating_points.first().toObject()["aerodynamics"]},
         {"operating_points", operating_points},
         {"solver_seconds", solver_seconds},
@@ -84,9 +89,10 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
                            const ExecutionOptions &execution,
                            const std::filesystem::path &output)
 {
-    if (analysis_options.batched_doublet &&
+    const auto &kernels = analysis_options.kernels;
+    if ((kernels.doublet != "cpu" || kernels.source != "cpu" || kernels.quadrature != "cpu") &&
         (thin_surfaces || !analysis_options.double_precision || analysis_options.method != xfl::TRILINEAR))
-        throw std::runtime_error("cpu-batched requires thick FP64 TriLinear panels");
+        throw std::runtime_error("Alternate kernels require thick FP64 TriLinear panels");
 
     Panel3::setQuadratureOrder(analysis_options.quadrature_order);
     Panel3::setNintcheuFataMethod(analysis_options.nintcheu_fata);
@@ -141,7 +147,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         task.setQuietDiagnostics(execution.quiet);
         task.setKeepOpps(true);
         task.setObjects(&plane, polar);
-        task.setBatchedDoubletPotential(analysis_options.batched_doublet);
+        task.setKernels(kernels);
         task.setComputeDerivatives(false);
         task.setOppList(analysis_options.alphas);
     }
@@ -221,7 +227,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         matrix_memory_mib,
         mesh_hash,
         execution.quiet,
-        analysis_options.batched_doublet,
+        kernels,
         operating_points,
         std::chrono::duration<double>(pressure_end - pressure_start).count(),
         std::chrono::duration<double>(mesh_end - mesh_start).count(),
