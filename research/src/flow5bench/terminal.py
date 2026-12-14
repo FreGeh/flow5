@@ -114,6 +114,7 @@ def _profile_timing(rows: list[dict]) -> list[str]:
     if driver := stages.get("sphere_driver") or stages.get("wing_driver"):
         lines.append(f"Native driver wall time  {duration(sum(driver) / 1e9)}")
         show_stages(DRIVER_STAGES)
+        lines.append("")
     lines.append(f"Solver task wall time    {duration(task_seconds)}")
     show_stages(PROFILE_STAGES)
     for key, label in (
@@ -126,8 +127,11 @@ def _profile_timing(rows: list[dict]) -> list[str]:
                 f"  {label + ' worker blocks':29} {len(workers)}"
                 f" · slowest {duration(max(workers) / 1e9)}"
             )
-    lines.append(
-        "Stage timings are inclusive. Worker elapsed time is already inside its parent stage."
+    lines.extend(
+        [
+            "",
+            "Stage timings are inclusive. Worker elapsed time is already inside its parent stage.",
+        ]
     )
     return lines
 
@@ -149,6 +153,7 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
             f"{panel_label} · {spec['method']} · {spec['speed']:g} m/s · "
             f"alpha {spec['alpha']:g}° · {spec['threads']} flow5 thread(s) · {mode}"
         ),
+        "",
         f"Process wall time  {duration(data.get('wall_seconds'))}",
     ]
     if "solver_build" in data:
@@ -166,6 +171,8 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
     if "solver_seconds" in data:
         lines.append(f"Solver wall time   {duration(data.get('solver_seconds'))}")
     geometry = data.get("geometry", {})
+    if geometry or data.get("mesh_hash"):
+        lines.append("")
     if geometry.get("kind") == "wing":
         surface = data.get("surface") or (
             "thin"
@@ -189,7 +196,7 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
         lines.append(f"Mesh hash          {mesh_hash[:12]}")
     if data["status"] != "succeeded":
         if data.get("error"):
-            lines.append(data["error"])
+            lines.extend(["", data["error"]])
         return "\n".join(lines)
 
     metrics = read_json(directory / "results/metrics.json")
@@ -218,6 +225,15 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
     elif reason := data.get("comparison_unavailable"):
         lines.append(f"Sphere Cp comparison unavailable · {reason}")
 
+    points = data.get("operating_points", [])
+    if len(points) > 1:
+        lines.extend(["", "Operating points · shared factorization"])
+        for point in points:
+            forces = point["aerodynamics"]
+            lines.append(
+                f"  {point['alpha']:g}°  CL {forces['cl']:.6g} · CDi {forces['cdi']:.6g}"
+            )
+
     if not include_timings:
         return "\n".join(lines)
 
@@ -228,7 +244,7 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
         counts = interaction_counts(rows)
         if counts:
             lines.append(
-                f"Measured panel pairs  potential {counts.get('potential_pairs', 0):,}"
+                f"\nMeasured panel pairs  potential {counts.get('potential_pairs', 0):,}"
                 f" · velocity {counts.get('velocity_pairs', 0):,}"
                 f" · reflected {counts.get('reflected_pairs', 0):,}"
             )

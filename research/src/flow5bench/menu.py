@@ -1,11 +1,24 @@
-"""A dependency-free terminal menu for the existing benchmark commands."""
+"""Interactive benchmark workflow built on the existing CLI commands."""
 
 from pathlib import Path
 from typing import get_args
 
 import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+from rich.text import Text
 
-from .config import Config, RunSpec, load_config
+from .config import CaseSpec, Config, RunSpec, load_config
+from .experiment import (
+    DEFAULT_BASELINE_CONFIG,
+    DEFAULT_PROFILE_CONFIG,
+    Benchmark,
+    Figure,
+    PanelMethod,
+    SphereSource,
+    resolve_case_spec,
+)
 from .profile import Capture, Mode
 
 
@@ -21,10 +34,38 @@ def _integer(label: str, *, default: int = 1, maximum: int | None = None) -> int
         )
 
 
-def choose(title: str, options: list[str], *, default: int = 1) -> int:
-    typer.echo(f"\n{title}")
-    for number, label in enumerate(options, 1):
-        typer.echo(f"  {number}. {label}")
+def choose(
+    title: str,
+    options: list[str] | list[tuple[str, str]],
+    *,
+    default: int = 1,
+    workflow: bool = False,
+) -> int:
+    console = Console()
+    console.print()
+    if workflow:
+        console.print(
+            Panel(
+                "Sphere and wing benchmarks\n"
+                "[bold cyan]Run[/] a case or sweep  →  [bold cyan]Review[/] timings"
+                "  →  [bold cyan]Export[/] results\n"
+                "[dim]Use bench COMMAND --help for options and examples.[/]",
+                title=title,
+                title_align="left",
+                border_style="cyan",
+                expand=False,
+            )
+        )
+    else:
+        console.print(Text(title, style="bold cyan"))
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="bold cyan", justify="right")
+    table.add_column(style="bold")
+    table.add_column(style="dim")
+    for number, option in enumerate(options, 1):
+        label, detail = (option, "") if isinstance(option, str) else option
+        table.add_row(str(number), Text(label), Text(detail))
+    console.print(table)
     return _integer("Select", default=default, maximum=len(options)) - 1
 
 
@@ -35,47 +76,64 @@ def _mesh(config: Config) -> int:
     return counts[choose("Sphere mesh", [f"{count:,} panels" for count in counts])]
 
 
-def _execute(config: Config, spec: RunSpec, mode: Mode, capture: Capture | None = None):
+def _execute(
+    config: Config, spec: RunSpec | CaseSpec, mode: Mode, capture: Capture | None = None
+):
+    from .cli_display import run_with_display, show_run
     from .runner import run_case
-    from .terminal import render_summary
 
-    if spec.panels >= 5120 and spec.method == "linear":
+    panels = spec.panels if isinstance(spec, RunSpec) else spec.mesh.target_triangles
+    method = spec.method if isinstance(spec, RunSpec) else spec.analysis.method
+    if panels >= 5120 and method == "linear":
         typer.echo(
             "The 5,120-panel linear case needs about 1.8 GiB for matrix allocations."
         )
         if not typer.confirm("Start this run?", default=False):
             return
-    typer.echo(f"\nRunning {spec.panels:,} panels · {spec.method} · {mode}…")
-    directory = run_case(config, spec, instrument=mode, capture=capture)
-    typer.echo(render_summary(directory))
+    typer.echo(f"\nRunning {panels:,} panels · {method} · {mode}…")
+    directory = run_with_display(
+        run_case, config, spec, animate=mode != "off", instrument=mode, capture=capture
+    )
+    show_run(directory)
     typer.echo(f"Run directory  {directory}")
 
 
-def _guided_run(config: Config):
-    panels = _mesh(config)
+def _guided_run(config: Config, *, baseline: bool = False):
+    benchmark = (Benchmark.sphere, Benchmark.wing)[
+        choose("Geometry", ["Sphere", "Rectangular NACA 0012 wing"])
+    ]
+    panels = (
+        _mesh(config)
+        if benchmark is Benchmark.sphere
+        else _integer("Wing target panels", default=288)
+    )
     method = (
         "uniform"
         if choose("Panel formulation", ["TriLinear", "TriUniform"])
         else "linear"
     )
-    mode: Mode = get_args(Mode)[
-        choose(
-            "What do you want to measure?",
-            [
-                "Off — native calculation log only",
-                "Timing — elapsed time by solver stage",
-                "Statistics — timings, interaction counts, and array summaries",
-                "Trace — statistics plus one exported intermediate array",
-            ],
-            default=2,
-        )
-    ]
+    mode: Mode = (
+        "off"
+        if baseline
+        else get_args(Mode)[
+            choose(
+                "What do you want to measure?",
+                [
+                    "Off — native calculation log only",
+                    "Timing — elapsed time by solver stage",
+                    "Statistics — timings, interaction counts, and array summaries",
+                    "Trace — statistics plus one exported intermediate array",
+                ],
+                default=2,
+            )
+        ]
+    )
     capture: Capture | None = None
     if mode == "trace":
         captures = list(get_args(Capture))
         if panels > 80:
             captures.remove("matrix_before_lu")
-        if panels > 80 or method == "uniform":
+        if panels > 80 or method == "uniform" or benchmark is Benchmark.wing:
             captures.remove("kernel_reference")
         if panels > 5120 or method == "uniform":
             captures.remove("kernel_pairs")
@@ -85,13 +143,28 @@ def _guided_run(config: Config):
             )
         ]
     speed = typer.prompt("Freestream speed (m/s)", default=20.0)
-    alpha = typer.prompt("Angle of attack (degrees)", default=0.0)
+    alpha = typer.prompt(
+        "Angle of attack (degrees)", default=5.0 if benchmark is Benchmark.wing else 0.0
+    )
     threads = _integer("flow5 threads")
-    _execute(config, RunSpec(panels, method, speed, alpha, threads), mode, capture)
+    spec = resolve_case_spec(
+        config,
+        count=panels,
+        benchmark=benchmark,
+        source=SphereSource.auto,
+        radius=1.0,
+        center=(0.0, 0.0, 0.0),
+        mesh_policy=None,
+        method=PanelMethod(method),
+        speed=speed,
+        alpha=alpha,
+        threads=threads,
+    )
+    _execute(config, spec, mode, capture)
 
 
-def _compare(config_path: Path, config: Config):
-    from .cli import Benchmark, PanelMethod, sweep
+def _sweep(config_path: Path, config: Config, *, baseline: bool = False):
+    from .cli import sweep
 
     counts = sorted(config.meshes)[:2]
     if not counts:
@@ -100,18 +173,15 @@ def _compare(config_path: Path, config: Config):
         f"\nCompare TriLinear and TriUniform on {', '.join(map(str, counts))} panels."
     )
     repeat = _integer("Repeats per case")
-    from .terminal import format_runs
-
-    completed = sweep(
+    sweep(
         Benchmark.sphere,
         method=[PanelMethod.linear, PanelMethod.uniform],
         panels=counts,
         repeat=repeat,
         config=config_path,
-        instrument="timing",
+        instrument="off" if baseline else "timing",
     )
-    typer.echo(format_runs([path / "manifest.json" for path in completed]))
-    typer.echo("Select Browse results for a per-stage report.")
+    typer.echo("\nOpen Results to inspect, compare, or export the saved runs.")
 
 
 def _browse(config_path: Path, baseline_path: Path):
@@ -123,7 +193,7 @@ def _browse(config_path: Path, baseline_path: Path):
         roots[load_config(baseline_path).runs] = baseline_path
     choices = run_manifests(list(roots))[:10]
     if not choices:
-        typer.echo("No runs yet. Start a sphere run from the menu.")
+        typer.echo("No runs yet. Start a benchmark from the main menu.")
         return
     labels = []
     for path in choices:
@@ -138,41 +208,123 @@ def _browse(config_path: Path, baseline_path: Path):
     if selected == len(labels):
         return
     directory = choices[selected].parent
-    inspect(directory.name, config=roots[directory.parent])
-    if typer.confirm("Show detailed records?", default=False):
-        inspect(directory.name, config=roots[directory.parent], details=True)
+    inspect(str(directory))
+    if typer.confirm("\nShow detailed records?", default=False):
+        inspect(str(directory), details=True)
 
 
-def open_menu(config_path: Path) -> None:
+def _results(config_path: Path, baseline_path: Path):
+    from . import cli
+
+    # Standard CLI lookups include both builds. A custom menu uses its own runs.
+    config = (
+        None
+        if config_path.resolve() == DEFAULT_PROFILE_CONFIG.resolve()
+        else config_path
+    )
+    action = choose(
+        "Review and export results",
+        [
+            ("Inspect latest", "Timings and accuracy for the most recent attempt"),
+            ("Browse runs", "Pick a saved run and view detailed measurements"),
+            ("Compare latest two", "Review solver and process timings side by side"),
+            ("Rerun latest", "Repeat the newest case with its recorded settings"),
+            ("Export plot", "Runtime, workflow, convergence, or scaling PNG"),
+            ("Build report", "Offline HTML with timings, equations, and validation"),
+            ("Export trace", "Open structured profile events in Perfetto"),
+            ("Export graph", "Export TriLinear dataflow as Model Explorer JSON"),
+            ("Replay system", "Verify a kernel_reference capture with NumPy"),
+            ("Time kernels", "Benchmark a saved kernel capture on the baseline build"),
+            ("Back", ""),
+        ],
+    )
+    match action:
+        case 0:
+            cli.inspect(config=config)
+        case 1:
+            _browse(config_path, baseline_path)
+        case 2:
+            cli.compare(config=config)
+        case 3:
+            cli.rerun(config=config)
+        case 4:
+            figures = (
+                Figure.convergence,
+                Figure.runtime,
+                Figure.scaling,
+                Figure.workflow,
+            )
+            index = choose(
+                "Plot type",
+                [
+                    ("Convergence", "Sphere pressure error by mesh size"),
+                    ("Runtime", "Solver stage durations for one run"),
+                    ("Scaling", "Sphere timings from runs with instrumentation off"),
+                    ("Workflow", "Scope timings from a saved profile"),
+                    ("Back", ""),
+                ],
+            )
+            if index < len(figures):
+                cli.plot(figures[index], config=config)
+        case 5:
+            cli.report(config=config)
+        case 6:
+            cli.trace(config=config)
+        case 7:
+            cli.graph(config=config, json_only=True)
+        case 8:
+            cli.replay_system(config=config)
+        case 9:
+            cli.kernel(config=baseline_path, run_config=config)
+
+
+def open_menu(config_path: Path, *, baseline: bool = False) -> None:
     config = load_config(config_path)
-    baseline_path = config_path.with_name("bench-baseline.toml")
+    baseline = baseline or config_path.name == DEFAULT_BASELINE_CONFIG.name
+    baseline_path = config_path.with_name(DEFAULT_BASELINE_CONFIG.name)
     while True:
         action = choose(
-            "flow5 sphere benchmarks",
+            "flow5 bench",
             [
-                "Quick start — smallest sphere with stage timings",
-                "Configure a sphere run",
-                "Compare panel formulations — a small timing sweep",
-                "Browse results",
-                "Run the compiled-out performance baseline",
-                "Exit",
+                (
+                    "Quick start",
+                    "Run the smallest sphere with stage timings"
+                    if not baseline
+                    else "Run the smallest sphere on the clean build",
+                ),
+                ("Run a case", "Choose geometry, mesh, solver settings, and profiling"),
+                ("Run a sweep", "Test TriLinear and TriUniform on small sphere meshes"),
+                (
+                    "Results",
+                    "Inspect, compare, rerun, plot, report, trace, graph, and kernel tools",
+                ),
+                (
+                    "Run a baseline",
+                    "Measure a sphere with instrumentation compiled out",
+                ),
+                ("Exit", ""),
             ],
+            workflow=True,
         )
         try:
             match action:
                 case 0:
                     if not config.meshes:
                         raise ValueError("No sphere meshes are configured")
-                    _execute(config, RunSpec(min(config.meshes), "linear"), "timing")
+                    _execute(
+                        config,
+                        RunSpec(min(config.meshes), "linear"),
+                        "off" if baseline else "timing",
+                    )
                 case 1:
-                    _guided_run(config)
+                    _guided_run(config, baseline=baseline)
                 case 2:
-                    _compare(config_path, config)
+                    _sweep(config_path, config, baseline=baseline)
                 case 3:
-                    _browse(config_path, baseline_path)
+                    _results(config_path, baseline_path)
                 case 4:
-                    baseline = load_config(baseline_path)
-                    _execute(baseline, RunSpec(_mesh(baseline), "linear"), "off")
+                    clean = load_config(baseline_path)
+                    _execute(clean, RunSpec(_mesh(clean), "linear"), "off")
                 case 5:
                     return
         except (OSError, ValueError, RuntimeError) as error:

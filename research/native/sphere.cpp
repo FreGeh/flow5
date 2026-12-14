@@ -1,3 +1,4 @@
+#include <algorithm>
 // Run a single flow5 benchmark in an isolated process.
 #include <cmath>
 #include <filesystem>
@@ -41,6 +42,14 @@ struct DriverOptions {
     double speed = 20.0;
     double alpha = 0.0;
     bool alpha_specified = false;
+    std::vector<double> additional_alphas;
+    int quadrature_order = 5;
+    std::string integration_method = "nintcheu-fata";
+    std::string matrix_precision = "fp64";
+    double far_field = 10.0;
+    double wake_length = 30.0;
+    double wake_growth = 1.1;
+    int chordwise = 0, spanwise = 0;
     int wake_streamwise_panels = 0;
     int threads = 1;
     int blas_threads = 0;
@@ -119,6 +128,24 @@ DriverOptions parse_args(int argc, char **argv)
                 opts.alpha = std::stod(require_value(i, arg));
                 opts.alpha_specified = true;
             }
+            else if (arg == "--operating-alpha")
+                opts.additional_alphas.push_back(std::stod(require_value(i, arg)));
+            else if (arg == "--quadrature-order")
+                opts.quadrature_order = std::stoi(require_value(i, arg));
+            else if (arg == "--integration-method")
+                opts.integration_method = require_value(i, arg);
+            else if (arg == "--matrix-precision")
+                opts.matrix_precision = require_value(i, arg);
+            else if (arg == "--far-field-threshold")
+                opts.far_field = std::stod(require_value(i, arg));
+            else if (arg == "--wake-length")
+                opts.wake_length = std::stod(require_value(i, arg));
+            else if (arg == "--wake-growth")
+                opts.wake_growth = std::stod(require_value(i, arg));
+            else if (arg == "--chordwise-panels")
+                opts.chordwise = std::stoi(require_value(i, arg));
+            else if (arg == "--spanwise-panels")
+                opts.spanwise = std::stoi(require_value(i, arg));
             else if (arg == "--wake-streamwise-panels") {
                 opts.wake_streamwise_panels = std::stoi(require_value(i, arg));
                 if (opts.wake_streamwise_panels < 1)
@@ -150,6 +177,18 @@ DriverOptions parse_args(int argc, char **argv)
         throw std::runtime_error("Expected positive finite speed and finite alpha");
     if (opts.threads < 1)
         throw std::runtime_error("Thread limit must be positive");
+    if (opts.quadrature_order < 1 || opts.quadrature_order > 8)
+        throw std::runtime_error("Quadrature order must be between 1 and 8");
+    if (opts.integration_method != "nintcheu-fata" && opts.integration_method != "carley")
+        throw std::runtime_error("Unknown doublet integration method");
+    if (opts.matrix_precision != "fp64" && opts.matrix_precision != "fp32")
+        throw std::runtime_error("Unknown matrix precision");
+    for (double value : {opts.far_field, opts.wake_length, opts.wake_growth})
+        if (!std::isfinite(value) || value <= 0.0)
+            throw std::runtime_error("Far field and wake factors must be positive and finite");
+    if ((opts.chordwise || opts.spanwise) &&
+        (opts.geometry != "wing" || opts.chordwise < 2 || opts.spanwise < 1))
+        throw std::runtime_error("Explicit wing mesh requires chordwise >= 2 and spanwise >= 1");
     if (opts.wake_streamwise_panels && opts.geometry != "wing")
         throw std::runtime_error("Wake discretization is configurable only for wings");
     if (opts.thin_surfaces && opts.geometry != "wing")
@@ -225,7 +264,7 @@ int main(int argc, char **argv)
                 throw std::runtime_error("Sphere plane missing from project");
         } else if (opts.geometry == "wing") {
             FL5_TIMED("generate_geometry",
-                plane = flow5_research::build_rectangular_wing(opts.target_triangles, opts.span, opts.chord, opts.thin_surfaces));
+                plane = flow5_research::build_rectangular_wing(opts.target_triangles, opts.span, opts.chord, opts.thin_surfaces, opts.chordwise, opts.spanwise));
         } else {
             FL5_TIMED("generate_geometry",
                 plane = flow5_research::build_generated_sphere_plane(
@@ -234,8 +273,17 @@ int main(int argc, char **argv)
 
         const auto method = opts.method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM;
         const auto output = std::filesystem::path(opts.output);
+        std::vector<double> alphas{opts.alpha};
+        for (double angle : opts.additional_alphas) {
+            if (!std::isfinite(angle) || std::find(alphas.begin(), alphas.end(), angle) != alphas.end())
+                throw std::runtime_error("Operating angles must be finite and distinct");
+            alphas.push_back(angle);
+        }
         const auto result = flow5_research::run_simulation(
-            *plane, opts.thin_surfaces, {method, opts.speed, opts.alpha, opts.potential_backend == "cpu-batched", opts.wake_streamwise_panels},
+            *plane, opts.thin_surfaces, {method, opts.speed, alphas, opts.quadrature_order,
+             opts.integration_method == "nintcheu-fata", opts.matrix_precision == "fp64",
+             opts.far_field, opts.wake_length, opts.wake_growth,
+             opts.potential_backend == "cpu-batched", opts.wake_streamwise_panels},
             {opts.threads, opts.blas_threads, opts.quiet}, output);
         std::ofstream summary(output / "driver_summary.json");
         summary << QJsonDocument(result).toJson().toStdString();

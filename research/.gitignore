@@ -9,4 +9,4 @@ runs/
 /native/sphere-baseline
 node_modules/
 
-/examples/wing-report/report.graph.viewer.js
+/examples/*/report.graph.viewer.js

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from statistics import median, quantiles
 from time import perf_counter
 
 from rich.bar import Bar
@@ -114,24 +115,26 @@ def show_run(directory: Path):
         table = _runtime_table("Native process wall time")
         _add_timing(table, "Solver", solver, process)
         _add_timing(table, "Outside solver", process - solver, process)
+        console.line()
         console.print(table)
-    if not solver:
-        return
-    rows = []
-    for phase, stages in PHASES.items():
-        scopes = [
-            row
-            for path, group in run.paths.items()
-            if "plane_task" in path[:-1] and path[-1] in stages
-            for row in group
-        ]
-        if scopes:
-            rows.append((phase, interval_union(scopes) / 1e9))
-    if rows:
-        table = _runtime_table("Measured phases · share of solver wall time")
-        for phase, seconds in sorted(rows, key=lambda row: row[1], reverse=True):
-            _add_timing(table, phase, seconds, solver)
-        console.print(table)
+    if solver:
+        rows = []
+        for phase, stages in PHASES.items():
+            scopes = [
+                row
+                for path, group in run.paths.items()
+                if "plane_task" in path[:-1] and path[-1] in stages
+                for row in group
+            ]
+            if scopes:
+                rows.append((phase, interval_union(scopes) / 1e9))
+        if rows:
+            table = _runtime_table("Measured phases · share of solver wall time")
+            for phase, seconds in sorted(rows, key=lambda row: row[1], reverse=True):
+                _add_timing(table, phase, seconds, solver)
+            console.line()
+            console.print(table)
+    console.line()
 
 
 def show_cases(paths: list[Path], *, title: str):
@@ -165,38 +168,86 @@ def show_cases(paths: list[Path], *, title: str):
                 else "—"
             )
         table.add_row(*row)
+    console.line()
     console.print(table)
 
 
-def compare_runs(reference: Path, candidate: Path, *, json_output: bool):
-    a, b = Run.load(reference), Run.load(candidate)
-    differences = comparison_controls(a.manifest, b.manifest)
-    first, second = a.manifest.get("solver_seconds"), b.manifest.get("solver_seconds")
-    speedup = first / second if not differences and first and second else None
+def compare_runs(reference: list[Path], candidate: list[Path], *, json_output: bool):
+    paths = reference + candidate
+    if len(set(paths)) != len(paths):
+        raise ValueError("Use distinct run artifacts for each sample")
+    groups = [[Run.load(path) for path in group] for group in (reference, candidate)]
+    first = groups[0][0]
+    differences = sorted(
+        {
+            reason
+            for group in groups
+            for run in group
+            for reason in comparison_controls(first.manifest, run.manifest)
+        }
+        | {
+            "backend within cohort"
+            for group in groups
+            if len({run.backend for run in group}) != 1
+        }
+    )
+
+    def summary(group):
+        data = {
+            "path": str(group[0].folder),
+            "backend": group[0].backend,
+            "paths": [str(run.folder) for run in group],
+            "samples": len(group),
+        }
+        for name, field in (("solver", "solver_seconds"), ("process", "wall_seconds")):
+            values = [run.manifest.get(field) for run in group]
+            values = values if all(value is not None for value in values) else []
+            data[f"{name}_seconds"] = median(values) if values else None
+            if len(values) >= 4:
+                q1, _, q3 = quantiles(values, n=4, method="inclusive")
+                data[f"{name}_iqr_seconds"] = [q1, q3]
+        return data
+
+    a, b = map(summary, groups)
+    x, y = a["solver_seconds"], b["solver_seconds"]
+    speedup = x / y if not differences and x and y else None
     if json_output:
         print(
             json.dumps(
                 {
-                    "reference": {
-                        "path": str(reference),
-                        "backend": a.backend,
-                        "solver_seconds": first,
-                        "process_seconds": a.manifest.get("wall_seconds"),
-                    },
-                    "candidate": {
-                        "path": str(candidate),
-                        "backend": b.backend,
-                        "solver_seconds": second,
-                        "process_seconds": b.manifest.get("wall_seconds"),
-                    },
+                    "reference": a,
+                    "candidate": b,
                     "different_controls": differences,
                     "solver_speedup": speedup,
                 }
             )
         )
         return
-    show_cases([reference, candidate], title="Backend comparison")
     console = Console(stderr=True)
+    if len(paths) == 2:
+        show_cases(paths, title="Backend comparison")
+    else:
+        table = Table(title="Backend timing samples", box=None)
+        for column in (
+            "Cohort",
+            "Runs",
+            "Median solver",
+            "Solver Q1–Q3",
+            "Median process",
+        ):
+            table.add_column(column)
+        for name, data in (("Reference", a), ("Candidate", b)):
+            iqr = data.get("solver_iqr_seconds")
+            table.add_row(
+                f"{name} · {data['backend']}",
+                str(data["samples"]),
+                duration(data["solver_seconds"]),
+                " – ".join(map(duration, iqr)) if iqr else "—",
+                duration(data["process_seconds"]),
+            )
+        console.print(table)
+    if differences or speedup is not None:
+        console.line()
     if differences:
         console.print(
             Text("Different or unavailable controls: " + ", ".join(differences))

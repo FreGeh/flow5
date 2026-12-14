@@ -19,6 +19,22 @@ The stock XML runner requires explicit plane definitions and the plane XML write
 
 ## Run and inspect
 
+Run `uv run bench` from a terminal for the guided menu. Start with **Quick start** for a small sphere with stage timings, then open **Results** to inspect the run. Use **Run a case** to choose a sphere or wing and its profiling mode, or **Run a sweep** to try both panel formulations. **Run a baseline** uses the clean build. The Results menu also offers comparison, reruns, plots, HTML reports, Perfetto traces, Model Explorer graphs, and kernel tools.
+
+The same workflow is available directly from the shell:
+
+```bash
+uv run bench run sphere --panels 80 --instrument timing
+uv run bench inspect --details
+uv run bench sweep sphere --panels 80 --method linear --method uniform --instrument timing
+uv run bench compare
+uv run bench plot runtime
+uv run bench trace
+uv run --group reporting bench report
+```
+
+`bench -h` lists commands by workflow step. Use `bench COMMAND -h` or `--help` for options. Most result commands accept a run ID or directory. With no ID, `inspect` shows the latest attempt, including failures, while `report`, `rerun`, and `plot runtime` use the latest eligible successful run. `trace` and `plot workflow` look for a structured profile, `graph` looks for TriLinear data, and `replay` and `kernel` look for their corresponding captures. `compare` uses the latest two successful runs across both standard builds, with the older run as reference. Pass one run to set the reference and use the latest distinct run as candidate, or pass both explicitly.
+
 ```bash
 uv run bench run sphere --panels 80 --method linear
 uv run bench run sphere --target-triangles 200 --radius 1.5 --center 0.5,-0.2,0.3 --method linear
@@ -59,7 +75,7 @@ uv run bench run wing --panels 288 --span 4 --chord 0.75 --wake-streamwise-panel
 - **Wing.** The default is an unswept, untwisted rectangular NACA 0012 wing with span 6 m, chord 1 m, aspect ratio 6, and incidence 5°. Flow5 creates top and bottom panels and tip caps from its native structured mesh. Panel targets are approximate. Force coefficients use projected planform area. The panel wake uses the upstream flat-wake settings by default. `--wake-streamwise-panels` sets the number of quadrilateral strips per streamwise wake column before triangulation.
 - **Alternatives.** Use `--method uniform` for constant-strength TriUniform or `--surface thin` for the wing mid-surface. The thin wing uses the normal-velocity path on its mid-panels. `--potential-backend cpu-batched` is available on either thick TriLinear geometry and replaces body doublet-potential assembly. Wake assembly uses flow5’s reference implementation with either backend.
 
-The sphere writes the analytical comparison to `results/sphere.csv`. The wing writes mesh dimensions, wetted area, lift and induced drag to `results/wing.json`. Its standard pressure export covers the upper and lower skin. The closed mesh and matrix include the tip caps, so the manifest records the pressure-row count separately from the solver triangle count. Historical thin-wing runs retain their recorded formulation and geometry. [Benchmark measurements](docs/measurements.md)
+The sphere writes the analytical comparison to `results/sphere.csv`. The wing writes mesh dimensions, wetted area, lift and induced drag to `results/wing.json`. Headless pressure exports include the upper and lower skin plus the tip caps. The native wing strip exporter supplies the skin rows, and the headless driver adds cap rows from the operating point’s Cp array. Historical thin-wing runs retain their recorded formulation and geometry. [Benchmark measurements](docs/measurements.md)
 
 ## Standalone kernel benchmarks
 
@@ -67,14 +83,14 @@ Build both solver modes first. Run these commands from `research/` with Google B
 
 ```bash
 ref=$(uv run bench run sphere --panels 80 --instrument trace --capture kernel_reference)
-uv run bench replay-system "$ref"
+uv run bench replay "$ref"
 uv run bench kernel "$ref" --output runs/p2-kernels-80.json
 
 pairs=$(uv run bench run sphere --panels 1280 --instrument trace --capture kernel_pairs)
 uv run bench kernel "$pairs" --output runs/p2-kernels-1280.json
 ```
 
-`kernel_reference` takes an exact FP64 TriLinear sphere of at most 80 panels. It saves pair inputs and outputs, plus the post-wake matrix before LU, unit-x RHS before substitution, solved unit-x vector, surface velocities at unit freestream speed, and nodal pressure. The existing profile records describe each small CSV's shape, dtype and row-major layout. `bench replay-system` reads those records offline, solves the captured system with NumPy, and prints both backward errors, the condition number and solution difference.
+`kernel_reference` takes an exact FP64 TriLinear sphere of at most 80 panels. It saves pair inputs and outputs, plus the post-wake matrix before LU, unit-x RHS before substitution, solved unit-x vector, surface velocities at unit freestream speed, and nodal pressure. The existing profile records describe each small CSV's shape, dtype and row-major layout. `bench replay` reads those records offline, solves the captured system with NumPy, and prints both backward errors, the condition number and solution difference.
 
 `kernel_pairs` accepts FP64 TriLinear spheres up to 5,120 actual panels. It skips matrix and vector exports, selects at most 80 receiving rows and five emitting indices per row per kernel, and records the ordered vertices and quadrature-point branches. Both modes write `results/kernel_pairs.json`. Sampling is deterministic across worker counts and intentionally includes self interactions. The sampled branch proportions differ from the full solver workload.
 
@@ -140,14 +156,14 @@ The manifest records the effective panel and polar settings, assembly worker cou
 
 ## Offline solver reports and Perfetto
 
-The [historical thin-wing example](examples/wing-report/README.md) includes a rendered report, workflow preview, and recorded run data. Generate a report from that fixture or from a new run.
+The thick reference examples include the computational graph, validation report, and Perfetto trace. [Unit sphere](examples/sphere-report/README.md) · [NACA 0012 wing](examples/thick-wing-report/README.md) · [Historical thin wing](examples/wing-report/README.md)
 
 Install Quarto and the optional reporting group. Doxygen provides archived source descriptions and equations when installed. The solver and the Perfetto exporter work independently of the reporting group.
 
 ```bash
 cd research
 uv sync --group analysis --group reporting
-uv run --group reporting bench report examples/wing-report
+uv run --group reporting bench report examples/thick-wing-report
 uv run --group reporting bench report RUN_ID --compare OTHER_RUN_ID
 uv run bench trace RUN_ID
 ```
@@ -165,7 +181,7 @@ From `research/`, install the pinned upstream web component and generate the gra
 
 ```bash
 npm install --no-save --package-lock=false ai-edge-model-explorer-visualizer@0.2.0
-uv run bench graph examples/wing-report --output runs/wing.graph.html
+uv run bench graph examples/thick-wing-report --output runs/wing.graph.html
 ```
 
 Open the returned HTML directly in Chromium or another WebGL-capable browser. Keep its adjacent `.viewer.js` file with it. Expand a namespace to see its operations, then select an operation for equations, input and output quantities, source references, and the first recorded start. The overlay displays measured elapsed scope duration. Open Perfetto for the sequence and overlap of worker events. The graph uses mathematical dependencies, so separate branches can appear even when their measured execution is sequential.
@@ -185,6 +201,38 @@ uv run bench compare REFERENCE_RUN CANDIDATE_RUN --json
 Profiled runs animate on a terminal. The running-stage clock begins when the terminal reads a start event, so it is approximate. Completed times come from native scope durations. The pulse indicates activity and carries no completion estimate. The summary ranks recorded solver phases by elapsed interval union. Its process table separates solver wall time from time outside the solver in the native process. The latter includes startup, input preparation in the driver, and output processing.
 
 Live rendering writes a separate stage sidecar and is recorded in the instrumentation settings. Use `--no-live` to compare profiled runs without this additional activity. Baseline and uninstrumented runs disable live rendering. Live output also requires a terminal on stderr. Run and sweep commands keep run paths on stdout, and comparisons provide machine-readable output with `--json`.
+
+### Reproducible headless experiments
+
+```bash
+uv run bench run wing --chordwise-panels 4 --spanwise-panels 8 \
+  --alpha=-5 --operating-alpha 0 --operating-alpha 5 --instrument statistics
+uv run bench run sphere --panels 320 --quadrature-order 6 \
+  --integration-method carley --matrix-precision fp32 --far-field-threshold 12
+uv run bench rerun REFERENCE_RUN CANDIDATE_RUN --repeat 6
+uv run bench compare REF_1 CAND_1 --reference-run REF_2 --candidate-run CAND_2 --json
+```
+
+Spanwise panels are counted per half-wing. The explicit mesh pair sets one structured resolution. `--wake-length` is a reference-chord factor and `--wake-growth` is the streamwise panel growth factor. `--wake-streamwise-panels` sets the number of quadrilateral panels per wake column. Numerical defaults are quadrature order 5, Nintcheu–Fata, an FP64 matrix, and a far-field threshold of ten maximum emitter-panel lengths. FP32 covers the matrix and linear solve. The batched body-potential backend and kernel captures require FP64.
+
+The following optional section in `bench.toml` supplies shared defaults for the run, sweep, and menu. CLI flags override those defaults.
+
+```toml
+[numerics]
+quadrature_order = 5
+integration_method = "nintcheu-fata"
+matrix_precision = "fp64"
+far_field_threshold = 10.0
+# Wing-only overrides
+# wake_length = 30.0
+# wake_growth = 1.1
+# chordwise_panels = 4
+# spanwise_panels = 8
+```
+
+Additional angles share the first angle’s freestream speed, geometry, and factorization. The first point retains the standard results paths. Additional points are indexed in the manifest and written under `results/operating-points/`. Array capture mode requires one point.
+
+`bench rerun` restores the resolved case from a current run manifest and alternates case order on successive passes. Use a matching build configuration for timing comparisons. Repeat `--reference-run` and `--candidate-run` to compare distinct run artifacts. The comparison reports sample counts, median times and quartiles when a cohort has at least four runs. It checks matching controls before reporting a solver time ratio.
 
 ### Choose what to record
 

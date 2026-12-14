@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <vector>
 #include <QJsonObject>
 #include <enums_objects.h>
 
@@ -11,7 +12,13 @@ namespace flow5_research {
 struct AnalysisOptions {
     xfl::enumAnalysisMethod method;
     double speed;
-    double alpha;
+    std::vector<double> alphas;
+    int quadrature_order = 5;
+    bool nintcheu_fata = true;
+    bool double_precision = true;
+    double far_field = 10.0;
+    double wake_length = 30.0;
+    double wake_growth = 1.1;
     bool batched_doublet = false;
     int wake_streamwise_panels = 0;
 };

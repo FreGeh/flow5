@@ -105,6 +105,7 @@ def test_thick_wing_default_and_potential_backend(tmp_path: Path):
         PanelMethod,
         SphereSource,
         resolve_case_spec,
+        restore_case,
     )
     from flow5bench.profile import interaction_counts, read_profile
 
@@ -124,24 +125,36 @@ def test_thick_wing_default_and_potential_backend(tmp_path: Path):
             alpha=None,
             threads=2,
             potential_backend=backend,
+            additional_alphas=(-5.0, 0.0),
         )
         run = run_case(cfg, spec, instrument="statistics", blas_threads=1)
         manifest = json.loads((run / "manifest.json").read_text())
         wing = json.loads((run / "results/wing.json").read_text())
         settings = manifest["numerical_settings"]
+        assert restore_case(manifest) == spec
         assert manifest["spec"]["alpha"] == 5
+        points = manifest["operating_points"]
+        assert [point["alpha"] for point in points] == [5, -5, 0]
+        assert points[1]["aerodynamics"]["cl"] < 0
+        assert abs(points[2]["aerodynamics"]["cl"]) < 0.003
         assert settings["boundary_condition"] == "dirichlet"
         assert settings["precision"] == "double"
         assert settings["thin_surfaces"] is False
-        assert 0 < manifest["pressure_panels"] < manifest["actual_triangles"]
+        assert manifest["pressure_panels"] == manifest["actual_triangles"]
         assert wing["aspect_ratio"] == pytest.approx(6)
         assert 0.3 < wing["cl"] < 0.5
         assert 0 < wing["cdi"] < 0.03
         rows = read_profile(run / "raw/profile.jsonl")
+        assert sum(row.get("stage_id") == "lu_factorization" for row in rows) == 1
+        assert sum(row.get("stage_id") == "operating_point" for row in rows) == 3
         counts = interaction_counts(rows)
         assert counts["potential_pairs"] == manifest["actual_triangles"] ** 2
         assert counts["velocity_pairs"] == 0
         assert any(row.get("stage_id") == "wake_block" for row in rows)
-        runs.append((wing, pd.read_csv(run / "results/panels.csv")))
+        primary = pd.read_csv(run / "results/panels.csv")
+        assert (primary["component"] == "Wing tips").sum() == 12
+        for point in points:
+            assert len(pd.read_csv(run / point["results"] / "panels.csv")) == 268
+        runs.append((wing, primary))
     assert runs[0][0] == pytest.approx(runs[1][0], rel=1e-10, abs=1e-12)
     pd.testing.assert_frame_equal(runs[0][1], runs[1][1], rtol=1e-10, atol=1e-12)

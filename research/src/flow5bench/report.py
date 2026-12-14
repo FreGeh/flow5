@@ -205,7 +205,7 @@ def _validation(data: Run, workspace: Path, output: Path) -> list[str]:
     elif wing.is_file():
         content += [
             _facts(read_json(wing)),
-            "This run records lift and induced drag at one operating point. Symmetry and refinement require a series of wing runs.",
+            "These coefficients and mesh statistics describe the first requested operating point.",
             _asset(wing, output),
         ]
     else:
@@ -216,6 +216,37 @@ def _validation(data: Run, workspace: Path, output: Path) -> list[str]:
             )
         )
 
+    points = data.manifest.get("operating_points", [])
+    if len(points) > 1:
+        content += [
+            "### Operating points sharing one factorization",
+            _table(
+                (
+                    "Angle of attack (deg)",
+                    "Lift coefficient",
+                    "Induced drag coefficient",
+                ),
+                (
+                    (
+                        point["alpha"],
+                        f"{point['aerodynamics']['cl']:.6g}",
+                        f"{point['aerodynamics']['cdi']:.6g}",
+                    )
+                    for point in points
+                ),
+            ),
+            "The pressure plot above uses the first requested angle when available.",
+        ]
+        for point in points:
+            location = (
+                data.folder
+                / point["results"]
+                / ("sphere.csv" if sphere.is_file() else "panels.csv")
+            )
+            if location.is_file():
+                content.append(
+                    _asset(location, output, f"Pressure data at {point['alpha']:g}°")
+                )
     replay = folder / "system_replay.json"
     if replay.is_file():
         content += [

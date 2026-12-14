@@ -1,0 +1,139 @@
+{
+  "schema_version": 2,
+  "benchmark": "wing",
+  "spec": {
+    "panels": 288,
+    "method": "linear",
+    "speed": 20.0,
+    "alpha": 5.0,
+    "threads": 2
+  },
+  "analysis": {
+    "method": "linear",
+    "speed": 20.0,
+    "alpha": 5.0,
+    "threads": 2,
+    "potential_backend": "reference",
+    "surface": "thick",
+    "wake_streamwise_panels": null,
+    "numerics": {
+      "quadrature_order": 5,
+      "integration_method": "nintcheu-fata",
+      "matrix_precision": "fp64",
+      "far_field_threshold": 10.0,
+      "wake_length": 30.0,
+      "wake_growth": 1.1,
+      "chordwise_panels": null,
+      "spanwise_panels": null
+    },
+    "additional_alphas": []
+  },
+  "geometry": {
+    "kind": "wing",
+    "source": "generated",
+    "span": 6.0,
+    "chord": 1.0
+  },
+  "mesh_policy": {
+    "policy": "structured",
+    "target_triangles": 288,
+    "sizing_mode": "approximate"
+  },
+  "requested_triangles": 288,
+  "family": "wing-structured-thick-6x1",
+  "precision": "double",
+  "surface": "thick",
+  "requested_wake_streamwise_panels": null,
+  "requested_blas_threads": 1,
+  "potential_backend": "reference",
+  "instrumentation": {
+    "mode": "statistics",
+    "capture": null,
+    "max_depth": null,
+    "stages": [],
+    "counters": true,
+    "array_statistics": true
+  },
+  "quiet_solver": true,
+  "center": null,
+  "status": "succeeded",
+  "started_utc": "2026-12-14T02:27:25.210411+00:00",
+  "solver_build": {
+    "driver_sha256": "c93aabfb3b6983982bc1cd8c418d64cabe00e3484f012796da0d40f946194ff3",
+    "driver_sources": {
+      "research/native/build-solver.sh": "0f13986c2db61b81fcde60d516226f8aae1f23d4263d6686e4531957d3d9d29b",
+      "research/native/build.sh": "287e663df222529990c47c5c4a39a151dcfcde4557d4b482cedcb6b9a8311567",
+      "research/native/mesh_identity.cpp": "a76c2e79aa7b1844cf41b52b143080a2c94004b86293330cd7b853cb3cedbfcc",
+      "research/native/mesh_identity.h": "45a4e91894ea0ff98f1fbe84c53b3ee01c0a53151040fe9e9bbb071c3948e0ae",
+      "research/native/seal-build.py": "c9ef07cadc586c56e3ffa1d20e8dd67483bbba3ec974b67d900c00c86601d3e1",
+      "research/native/simulation.cpp": "5ad4cf6de761542ebd86049a0eac6b4ba003ea470ef6cff97a6bb5514840561e",
+      "research/native/simulation.h": "e5789f9c6e95985660a8ffe40ff5e8a40bad68107310c30f52ec9a5cfc160cdd",
+      "research/native/sphere.cpp": "ab5d34249174a0958eea16fa1a4f566d6e5279bdcc3ae48d1ba6952f579cb9d2",
+      "research/native/sphere_geometry.cpp": "9ff10f79e3af7401e2b269dea20689eef4ac04bb5571136fd6a9f5cd731eabd7",
+      "research/native/sphere_geometry.h": "0377661123853ce872e35923a275570778e019669478ddca6e5e334e3337b918",
+      "research/native/wing_geometry.cpp": "4ab0219a47a23563b3e1550f38b9c7b57cd01740eaa19f2a44b8668de503988c",
+      "research/native/wing_geometry.h": "62a967084e1a57033b455ed6b96f3b6b2fddfd5ceeda8cfb08c8b587426ef1d0",
+      "research/src/flow5bench/source_seal.py": "422aa96320433848deb6540a510bbe0cdfa49ca1db062c70972c749d70b0025f"
+    },
+    "solver_defines": "-DFL5LIB_LIBRARY -DLINUX_OS -DOPENBLAS -DFLOW5_RESEARCH_PROFILE",
+    "schema_version": 3,
+    "mode": "profile",
+    "revision": "9ac2458e33902d1ad33a9f44166337defc2fe706",
+    "source_digest": "1d45931d3bed643ff2e427867229695b5436f35690d290979bd255a3637d27ea",
+    "source_file_count": 346,
+    "dirty_worktree": false,
+    "libraries": {
+      "libXFoil.so.1": "42904e5b307dfffc5c5f7f3204bf3f5825a91f9995d47ce144eabb08fb5660dc",
+      "libflow5-lib.so.1": "4743f7bb6608bebf7317c37f6459de38b2fa6d95f10d6ac9d726911561133518",
+      "libflow5-io-lib.so.1": "0679e6f07b2916cd354a070669da04425cba40a7ecc63cc8aba899a7f7314c60"
+    },
+    "qmake": "6.10.2",
+    "source_snapshot_sha256": "e319628ac7e008ee453e4acf5251e48a5313a294631cc2f15410090da285af5c",
+    "resolved_libraries": {
+      "libflow5-io-lib.so.1": "/home/fly/Development/HLRS/flow5-research-worktree/build-profile/flow5-io-lib/libflow5-io-lib.so.1.0.0",
+      "libflow5-lib.so.1": "/home/fly/Development/HLRS/flow5-research-worktree/build-profile/flow5-lib/libflow5-lib.so.1.0.0",
+      "libXFoil.so.1": "/home/fly/Development/HLRS/flow5-research-worktree/build-profile/XFoil-lib/libXFoil.so.1.1.0"
+    }
+  },
+  "wall_seconds": 0.24659553400124423,
+  "returncode": 0,
+  "solver_seconds": 0.195320747,
+  "pressure_export_seconds": 0.001056355,
+  "mesh_export_seconds": 0.000109768,
+  "numerical_settings": {
+    "assembly_threads": 2,
+    "boundary_condition": "dirichlet",
+    "far_field_panel_lengths": 10,
+    "integral_method": "nintcheu-fata",
+    "lu_thread_limit": 1,
+    "precision": "double",
+    "quadrature_order": 5,
+    "thin_surfaces": false,
+    "viscous": false,
+    "vorton_wake": false,
+    "wake_length_factor": 30,
+    "wake_panel_growth": 1.1,
+    "wake_streamwise_panels": 5
+  },
+  "aerodynamics": {
+    "cdi": 0.008097715175982442,
+    "cl": 0.40244319853654903
+  },
+  "mesh_hash": "b896234230d88d058aecc4bfd73ad20db90121a0b7215afd89e42ea6889cfa84",
+  "flow5_log_header": "flow5 v7.59",
+  "actual_triangles": 268,
+  "pressure_panels": 268,
+  "operating_points": [
+    {
+      "aerodynamics": {
+        "cdi": 0.008097715175982442,
+        "cl": 0.40244319853654903
+      },
+      "alpha": 5,
+      "pressure": "pressure.txt",
+      "results": "results"
+    }
+  ],
+  "mesh": "raw/mesh.stl",
+  "finished_utc": "2026-12-14T02:27:25.593618+00:00"
+}

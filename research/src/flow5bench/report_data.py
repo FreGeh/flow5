@@ -187,12 +187,16 @@ def comparison_controls(a: dict, b: dict) -> list[str]:
             "successful run": True if manifest.get("status") == "succeeded" else None,
             "mesh": manifest.get("mesh_hash"),
             "operating point and threads": manifest.get("spec"),
+            "additional angles": tuple(
+                point["alpha"] for point in manifest.get("operating_points", [])[1:]
+            ),
             "numerics": manifest.get("numerical_settings"),
             "instrumentation": manifest.get("instrumentation"),
             "logging": manifest.get("quiet_solver"),
             "host": manifest.get("host"),
             "build mode": build.get("mode"),
             "solver source": build.get("source_digest"),
+            "adapter source": build.get("driver_sources"),
             "numerical libraries": build.get("numerical_dependencies"),
             "thread environment": {
                 key: value

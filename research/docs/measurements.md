@@ -202,3 +202,19 @@ The TriLinear wing study used span 6 m, chord 1 m, and the native flat wake with
 | 596 | −0.393229 | 0.001039 | 0.395293 | 0.008015 |
 
 The 268-triangle reference wing exported 256 skin pressure rows. Matrix statistics recorded 71,824 body potential pairs and attributed separate worker scopes to wake assembly. The batched body-potential backend reproduced the reference lift and drag to floating-point roundoff. A custom 4 m × 0.75 m wing ran with ten streamwise wake panels and produced a bounded body-interaction capture. The wing measurements establish mesh, symmetry, refinement, and backend checks for the inviscid model. The sphere supplies the analytical validation.
+
+## Headless angle series and kernel replay
+
+The 268-triangle thick wing used one LU factorization for the −5°, 0° and +5° cases. The three pressure CSVs matched the corresponding separate-run CSVs byte for byte. The full exports contained 256 skin rows and 12 tip-cap rows at each angle.
+
+| Symmetry check on the 268-triangle mesh | CL at 0° | CL(−5°) + CL(+5°) |
+|---|---:|---:|
+| Reference settings | 0.00103315 | 0.00205420 |
+| Quadrature order 7 | 0.00100110 | 0.00199065 |
+| Ten wake panels, length factor 40, growth 1.05 | 0.00103342 | 0.00205477 |
+
+All 268 triangle centroids matched on spanwise reflection within 1 µm. On thickness reflection, 260 matched and eight tip-cap triangles lacked a matching centroid. The wake changes hardly moved the lift residual and increased quadrature reduced it slightly. The cap triangulation is a concrete source of discrete asymmetry. This experiment does not isolate its contribution to lift.
+
+A sixth-order Carley capture from the thick wing replayed 380 doublet and 380 source interactions with zero difference in the direct CPU evaluations. The separately benchmarked outer-product contraction agreed within 8.33 × 10⁻¹⁷ absolute. The batched body blocks agreed within 4.17 × 10⁻¹⁷ absolute. The contraction interface accepts preweighted receiver basis values and emitter potentials in matching quadrature-point order, and returns a receiver-major block. Geometry transforms, analytic potential evaluation and data transfer sit outside that timing boundary.
+
+In six alternating solver runs per backend on the 80-triangle sphere, the reference median was 13.364 ms with quartiles 12.983–13.650 ms. The batched median was 13.495 ms with quartiles 13.321–13.671 ms. These cohorts overlap.

@@ -141,6 +141,11 @@ def computation_graph(run: Run, docs=None) -> tuple[dict, dict]:
     metrics = read_json(metrics_file) if metrics_file.is_file() else {}
     first_start = min((row["start_ns"] for row in run.scopes.values()), default=0)
     for key, title, namespace, inputs, outputs, stages, equation in OPERATIONS:
+        if benchmark == "sphere":
+            if key in {"wake_mesh", "wake"}:
+                continue
+            if key == "lu":
+                inputs = ("body",)
         paths = [path for path in run.paths if path[-1] in stages]
         rows = [row for path in paths for row in run.paths[path]]
         attrs = {"Operation": equation}

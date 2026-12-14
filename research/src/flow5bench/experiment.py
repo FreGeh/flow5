@@ -10,6 +10,7 @@ from .config import (
     Config,
     MeshPolicy,
     MeshPolicyKind,
+    Numerics,
     PotentialBackend,
     Source,
     SphereGeometry,
@@ -89,6 +90,8 @@ def resolve_case_spec(
     span: float | None = None,
     chord: float | None = None,
     wake_streamwise_panels: int | None = None,
+    numerics: Numerics | None = None,
+    additional_alphas: tuple[float, ...] = (),
 ) -> CaseSpec:
     default_alpha = 5.0 if benchmark is Benchmark.wing else 0.0
     analysis = AnalysisConfig(
@@ -99,6 +102,8 @@ def resolve_case_spec(
         potential_backend=potential_backend,
         surface=surface,
         wake_streamwise_panels=wake_streamwise_panels,
+        numerics=numerics or settings.numerics,
+        additional_alphas=additional_alphas,
     )
     if benchmark is Benchmark.wing:
         if (
@@ -175,6 +180,8 @@ def resolve_sweep_specs(
     span: float | None = None,
     chord: float | None = None,
     wake_streamwise_panels: int | None = None,
+    numerics: Numerics | None = None,
+    additional_alphas: tuple[float, ...] = (),
 ) -> list[CaseSpec]:
     specs = [
         resolve_case_spec(
@@ -194,6 +201,8 @@ def resolve_sweep_specs(
             span=span,
             chord=chord,
             wake_streamwise_panels=wake_streamwise_panels,
+            numerics=numerics,
+            additional_alphas=additional_alphas,
         )
         for count, model, velocity, angle, limit in product(
             counts,
@@ -212,6 +221,32 @@ def resolve_sweep_specs(
                 f"No native plane asset configured for {spec.mesh.target_triangles} panels"
             )
     return specs
+
+
+def restore_case(manifest: dict) -> CaseSpec:
+    """Restore a resolved case without reapplying current experiment defaults."""
+    if manifest.get("status") != "succeeded" or "analysis" not in manifest:
+        raise ValueError(
+            "Rerun requires a successful manifest with resolved analysis settings"
+        )
+    geometry_data = manifest["geometry"]
+    geometry = (
+        WingGeometry(**geometry_data)
+        if geometry_data["kind"] == "wing"
+        else SphereGeometry(
+            source=geometry_data["source"],
+            radius=geometry_data["radius"],
+            center=tuple(geometry_data["center"]),
+        )
+    )
+    analysis = manifest["analysis"].copy()
+    numerics = Numerics(**analysis.pop("numerics"))
+    alphas = tuple(analysis.pop("additional_alphas"))
+    return CaseSpec(
+        geometry,
+        MeshPolicy(**manifest["mesh_policy"]),
+        AnalysisConfig(**analysis, numerics=numerics, additional_alphas=alphas),
+    )
 
 
 def resolve_result_roots(config: Path | None) -> list[Path]:

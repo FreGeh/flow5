@@ -17,11 +17,17 @@ def test_guided_menu_selects_uniform_statistics(monkeypatch):
         "_execute",
         lambda config, spec, mode, capture=None: cases.append((spec, mode, capture)),
     )
-    result = CliRunner().invoke(cli.app, ["menu"], input="2\n2\n2\n3\n25\n5\n2\n6\n")
+    result = CliRunner().invoke(cli.app, ["menu"], input="2\n1\n2\n2\n3\n25\n5\n2\n6\n")
     assert result.exit_code == 0
     assert len(cases) == 1
     spec, mode, capture = cases[0]
-    assert (spec.panels, spec.method, spec.speed, spec.alpha, spec.threads) == (
+    assert (
+        spec.mesh.target_triangles,
+        spec.analysis.method,
+        spec.analysis.speed,
+        spec.analysis.alpha,
+        spec.analysis.threads,
+    ) == (
         320,
         "uniform",
         25,
@@ -29,3 +35,11 @@ def test_guided_menu_selects_uniform_statistics(monkeypatch):
         2,
     )
     assert (mode, capture) == ("statistics", None)
+
+
+def test_results_menu_can_compare_latest_runs(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "compare", lambda **options: calls.append(options))
+    result = CliRunner().invoke(cli.app, ["menu"], input="4\n3\n6\n")
+    assert result.exit_code == 0, result.output
+    assert calls == [{"config": None}]

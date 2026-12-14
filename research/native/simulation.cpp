@@ -1,3 +1,7 @@
+#include <QJsonArray>
+#include <iomanip>
+#include <locale>
+#include <limits>
 #include <algorithm>
 #include "simulation.h"
 #include "researchprofile.h"
@@ -27,7 +31,7 @@ QJsonObject simulation_summary(
     const std::string &mesh_hash,
     bool quiet_solver,
     bool batched_doublet,
-    const PlaneOpp &opp,
+    const QJsonArray &operating_points,
     double pressure_export_seconds,
     double mesh_export_seconds,
     const PanelAnalysis &analysis,
@@ -37,7 +41,7 @@ QJsonObject simulation_summary(
     const QJsonObject numerical{
         {"precision", PanelAnalysis::bDoublePrecision() ? "double" : "single"},
         {"quadrature_order", Panel3::quadratureOrder()},
-        {"integral_method", Panel3::usingNintcheuFataMethod() ? "nintcheu-fata" : "alternate"},
+        {"integral_method", Panel3::usingNintcheuFataMethod() ? "nintcheu-fata" : "carley"},
         {"far_field_panel_lengths", Panel3::RFF()},
         {"boundary_condition", polar.bDirichlet() ? "dirichlet" : "neumann"},
         {"thin_surfaces", polar.bThinSurfaces()},
@@ -52,7 +56,8 @@ QJsonObject simulation_summary(
     return {
         {"schema_version", 1},
         {"potential_backend", batched_doublet ? "cpu-batched" : "reference"},
-        {"aerodynamics", QJsonObject{{"cl", opp.aeroForces().CL()}, {"cdi", opp.aeroForces().CDi()}}},
+        {"aerodynamics", operating_points.first().toObject()["aerodynamics"]},
+        {"operating_points", operating_points},
         {"solver_seconds", solver_seconds},
         {"pressure_export_seconds", pressure_export_seconds},
         {"mesh_export_seconds", mesh_export_seconds},
@@ -80,21 +85,19 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
                            const std::filesystem::path &output)
 {
     if (analysis_options.batched_doublet &&
-        (thin_surfaces || analysis_options.method != xfl::TRILINEAR))
-        throw std::runtime_error("cpu-batched requires thick TriLinear panels");
+        (thin_surfaces || !analysis_options.double_precision || analysis_options.method != xfl::TRILINEAR))
+        throw std::runtime_error("cpu-batched requires thick FP64 TriLinear panels");
+
+    Panel3::setQuadratureOrder(analysis_options.quadrature_order);
+    Panel3::setNintcheuFataMethod(analysis_options.nintcheu_fata);
+    Panel3::setRFF(analysis_options.far_field);
     FL5_TIMED("prepare_plane", plane.makePlane(!thin_surfaces, false, true));
     const std::string mesh_hash = flow5_research::compute_trimesh_hash(plane.triMesh());
     const int actual_triangles = plane.triMesh().nPanels();
-    // The upstream pressure export traverses wing strips and omits tip caps.
-    const auto &panels = plane.triMesh().panels();
-    const int pressure_panels = actual_triangles - static_cast<int>(
-        std::count_if(panels.begin(), panels.end(), [](const Panel3 &panel) {
-            return panel.isSidePanel();
-        }));
     FL5_OBSERVE(
         if (researchprofile::kernelPairs()) {
             const int limit = researchprofile::kernelReference() ? 80 : 5120;
-            if (thin_surfaces || analysis_options.method != xfl::TRILINEAR ||
+            if (!analysis_options.double_precision || thin_surfaces || analysis_options.method != xfl::TRILINEAR ||
                 actual_triangles < 1 || actual_triangles > limit)
                 throw std::runtime_error("Capture requires a thick TriLinear case within the panel limit");
         }
@@ -118,6 +121,8 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         }
         polar->setViscous(false);
         polar->setVortonWake(false);
+        polar->setTotalWakeLengthFactor(analysis_options.wake_length);
+        polar->setWakePanelFactor(analysis_options.wake_growth);
         if (analysis_options.wake_streamwise_panels)
             polar->setNXWakePanel4(analysis_options.wake_streamwise_panels);
         polar->setVelocity(analysis_options.speed);
@@ -125,7 +130,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         Objects3d::insertPlanePolar(polar);
 
         PanelAnalysis::setMaxThreadCount(execution.threads);
-        PanelAnalysis::setDoublePrecision(true);
+        PanelAnalysis::setDoublePrecision(analysis_options.double_precision);
         if (!PanelAnalysis::setOpenBLASThreadOverride(execution.blas_threads))
             throw std::runtime_error("--blas-threads requires an OpenBLAS build");
     }
@@ -138,7 +143,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         task.setObjects(&plane, polar);
         task.setBatchedDoubletPotential(analysis_options.batched_doublet);
         task.setComputeDerivatives(false);
-        task.setOppList({analysis_options.alpha});
+        task.setOppList(analysis_options.alphas);
     }
 
     const auto solver_start = std::chrono::steady_clock::now();
@@ -146,8 +151,8 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
     const auto solver_end = std::chrono::steady_clock::now();
     const double solver_seconds = std::chrono::duration<double>(solver_end - solver_start).count();
 
-    if (task.planeOppList().size() != 1)
-        throw std::runtime_error("Expected one fresh operating point");
+    if (task.planeOppList().size() != analysis_options.alphas.size())
+        throw std::runtime_error("Solver did not return every requested operating point");
 
     const auto *analysis = task.panelAnalysis();
     if (!analysis)
@@ -157,19 +162,47 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
     const double matrix_memory_mib =
         static_cast<double>(matrix_size) * static_cast<double>(matrix_size) * elem_bytes / 1048576.0;
 
-    const auto *opp = task.planeOppList().front();
     using Clock = std::chrono::steady_clock;
     const auto pressure_start = Clock::now();
-    std::string main_data, panel_data;
-    {
+    QJsonArray operating_points;
+    for (std::size_t index = 0; index < analysis_options.alphas.size(); ++index) {
         FL5_SCOPE("export_pressure");
-        opp->exportMainDataToString(&plane, main_data, xfl::TXT, " ");
-        opp->exportPanel3DataToString(&plane, polar, xfl::TXT, " ", panel_data);
-        std::ofstream pressure(output / "pressure.txt");
+        const auto requested_alpha = analysis_options.alphas[index];
+        const auto &opps = task.planeOppList();
+        const auto match = std::find_if(opps.begin(), opps.end(), [requested_alpha](const PlaneOpp *opp) {
+            return std::abs(opp->alpha() - requested_alpha) < 1e-8;
+        });
+        if (match == opps.end())
+            throw std::runtime_error("Missing requested operating point");
+        const auto &opp = **match;
+        const auto filename = index ? "pressure-" + std::to_string(index) + ".txt" : "pressure.txt";
+        std::string main_data, panel_data;
+        opp.exportMainDataToString(&plane, main_data, xfl::TXT, " ");
+        opp.exportPanel3DataToString(&plane, polar, xfl::TXT, " ", panel_data);
+        std::ofstream pressure(output / filename);
+        pressure.imbue(std::locale::classic());
         pressure << main_data << panel_data;
+        // The upstream strip exporter skips wingtip caps. Their Cp is stored
+        // in the same three-values-per-panel operating-point array.
+        if (plane.nWings() && !thin_surfaces) {
+            pressure << "Wing tips - Cp Coefficients\n" << std::setprecision(10);
+            for (const auto &panel : plane.triMesh().panels()) {
+                if (!panel.isSidePanel()) continue;
+                const int id = panel.index();
+                const auto &center = panel.CoG(), &normal = panel.normal();
+                const double cp = (opp.Cp(3*id) + opp.Cp(3*id+1) + opp.Cp(3*id+2)) / 3.0;
+                pressure << id << ' ' << center.x << ' ' << center.y << ' ' << center.z
+                         << ' ' << normal.x << ' ' << normal.y << ' ' << normal.z
+                         << ' ' << panel.area() << ' ' << cp << '\n';
+            }
+        }
         pressure.close();
-        if (!pressure)
-            throw std::runtime_error("Could not write pressure export");
+        if (!pressure) throw std::runtime_error("Could not write pressure export");
+        operating_points.append(QJsonObject{
+            {"alpha", opp.alpha()},
+            {"pressure", QString::fromStdString(filename)},
+            {"aerodynamics", QJsonObject{{"cl", opp.aeroForces().CL()}, {"cdi", opp.aeroForces().CDi()}}},
+        });
     }
     const auto pressure_end = Clock::now();
     auto stl = QString::fromStdString((output / "mesh.stl").string());
@@ -183,13 +216,13 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
     return simulation_summary(
         solver_seconds,
         actual_triangles,
-        pressure_panels,
+        actual_triangles,
         matrix_size,
         matrix_memory_mib,
         mesh_hash,
         execution.quiet,
         analysis_options.batched_doublet,
-        *opp,
+        operating_points,
         std::chrono::duration<double>(pressure_end - pressure_start).count(),
         std::chrono::duration<double>(mesh_end - mesh_start).count(),
         *analysis,

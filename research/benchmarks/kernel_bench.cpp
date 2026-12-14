@@ -1,3 +1,5 @@
+#include "quadrature_contract.h"
+
 #include <benchmark/benchmark.h>
 
 #include <QFile>
@@ -138,19 +140,21 @@ double checkPair(const Pair &pair, const Panels &panels, const QJsonArray &expec
     return maxError;
 }
 
-// A standalone contraction of the actual 5th-order, 7-point quadrature
+// A standalone contraction of the recorded receiver quadrature
 // data. Point transforms and potential evaluations are setup, outside timing.
 struct QuadratureProduct {
-    std::array<std::array<double, 3>, 7> weights;
-    std::array<std::array<double, 3>, 7> potentials;
+    std::vector<std::array<double, 3>> weights;
+    std::vector<std::array<double, 3>> potentials;
 };
 
 QuadratureProduct prepareProduct(const Pair &pair, const Panels &panels,
                                  const QJsonArray &branches, const GQTriangle &rule)
 {
     QuadratureProduct product;
-    require(branches.size() == product.weights.size() &&
-            rule.weights().size() == product.weights.size(), "Unexpected quadrature size");
+    const auto points = rule.weights().size();
+    require(branches.size() == points, "Unexpected quadrature size");
+    product.weights.resize(points);
+    product.potentials.resize(points);
     const auto &receiver = panels[pair.row].value();
     const auto &emitter = panels[pair.column].value();
     for (std::size_t q = 0; q < product.weights.size(); ++q) {
@@ -167,12 +171,7 @@ QuadratureProduct prepareProduct(const Pair &pair, const Panels &panels,
 
 std::array<double, 9> contract(const QuadratureProduct &product)
 {
-    std::array<double, 9> block{};
-    for (std::size_t q = 0; q < product.weights.size(); ++q)
-        for (int k = 0; k < 3; ++k)
-            for (int l = 0; l < 3; ++l)
-                block[3*k+l] += product.weights[q][k] * product.potentials[q][l];
-    return block;
+    return flow5_research::contract_potentials<3, 3>(product.weights, product.potentials);
 }
 
 template<class Evaluate>
@@ -265,13 +264,13 @@ int main(int argc, char **argv)
         const auto capture = QJsonDocument::fromJson(file.readAll()).object();
         require(capture["schema_version"].toInt() == 1, "Unsupported kernel reference schema");
         const auto settings = capture["numerical_settings"].toObject();
-        require(settings["precision"].toString() == "double" &&
-                settings["quadrature_order"].toInt() == 5,
-                "Kernel replay expects FP64 with quadrature order 5");
-        Panel3::setQuadratureOrder(5);
+        const int order = settings["quadrature_order"].toInt();
+        require(settings["precision"].toString() == "double" && order >= 1 && order <= 8,
+                "Kernel replay expects FP64 and quadrature order 1 through 8");
+        Panel3::setQuadratureOrder(order);
         Panel3::setRFF(number(settings["far_field_panel_lengths"]));
         const auto integral = settings["integral_method"].toString();
-        require(integral == "nintcheu-fata" || integral == "alternate", "Unexpected integral method");
+        require(integral == "nintcheu-fata" || integral == "carley" || integral == "alternate", "Unexpected integral method");
         Panel3::setNintcheuFataMethod(integral == "nintcheu-fata");
 
         const int panelCount = capture["panel_count"].toInt(-1);
@@ -279,7 +278,7 @@ int main(int argc, char **argv)
         Panels panels(panelCount);
         std::vector<Pair> doublets, sources;
         std::vector<QuadratureProduct> products;
-        const GQTriangle rule(5);
+        const GQTriangle rule(order);
         double doubletError = 0, sourceError = 0, productError = 0;
         for (const auto &item : capture["samples"].toArray()) {
             const auto sample = item.toObject();

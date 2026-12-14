@@ -130,3 +130,71 @@ def test_solver_wait_enforces_timeout(tmp_path: Path):
             stderr=stderr,
             timeout=0.1,
         )
+
+
+@pytest.fixture
+def saved_runs(tmp_path, monkeypatch):
+    from flow5bench import cli
+
+    roots = [tmp_path / "profile", tmp_path / "baseline"]
+    monkeypatch.setattr(cli, "_result_roots", lambda config: roots)
+    directories = {}
+    for minute, name, status, root in (
+        (1, "profiled", "succeeded", roots[0]),
+        (2, "clean", "succeeded", roots[1]),
+        (3, "failed", "failed", roots[0]),
+    ):
+        folder = root / name
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "status": status,
+                    "started_utc": f"2026-01-01T00:0{minute}:00Z",
+                    "solver_seconds": 1.0,
+                    "wall_seconds": 2.0,
+                }
+            )
+        )
+        directories[name] = folder
+    return directories
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reference", "candidate"),
+    [
+        ([], "profiled", "clean"),
+        (["clean"], "clean", "profiled"),
+    ],
+)
+def test_compare_defaults_to_distinct_successful_runs(
+    saved_runs, arguments, reference, candidate
+):
+    from typer.testing import CliRunner
+
+    from flow5bench import cli
+
+    result = CliRunner().invoke(cli.app, ["compare", "--json", *arguments])
+    assert result.exit_code == 0, result.output
+    comparison = json.loads(result.stdout)
+    assert comparison["reference"]["path"] == str(saved_runs[reference])
+    assert comparison["candidate"]["path"] == str(saved_runs[candidate])
+
+
+def test_trace_default_uses_latest_run_with_profile(saved_runs, monkeypatch):
+    from typer.testing import CliRunner
+
+    from flow5bench import cli, trace
+
+    profiled = saved_runs["profiled"]
+    (profiled / "raw").mkdir()
+    (profiled / "raw/profile.jsonl").touch()
+
+    def export(folder, destination):
+        assert folder == profiled
+        return destination
+
+    monkeypatch.setattr(trace, "export_trace", export)
+    result = CliRunner().invoke(cli.app, ["trace"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == str(profiled / "trace.perfetto.json")

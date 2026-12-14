@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Timer
@@ -21,7 +21,7 @@ import numpy as np
 import pyvista as pv
 
 from .build_identity import sha256, verify_build
-from .config import CaseSpec, Config, Mesh, RunSpec
+from .config import CaseSpec, Config, Mesh, Numerics, RunSpec
 from .native import write_inputs
 from .parsing import parse_log, read_panel_cp
 from .profile import Capture, Mode, read_profile
@@ -75,10 +75,30 @@ def _wait_for_solver(
         return returncode
 
 
-def _resolve_case(spec: RunSpec | CaseSpec) -> CaseSpec:
-    if isinstance(spec, CaseSpec):
-        return spec
-    return spec.to_case_spec(source="fixture")
+def _read_operating_pressure(path: Path, alpha: float, speed: float, count: int):
+    header = path.read_text(encoding="utf-8-sig").splitlines()
+    for index, line in enumerate(header[:-1]):
+        if line.split()[-1:] == ["VInf(m/s)"]:
+            actual_alpha, beta, _, _, actual_speed = map(
+                float, header[index + 1].split()
+            )
+            if (
+                not math.isclose(actual_alpha, alpha, rel_tol=1e-5, abs_tol=1e-6)
+                or beta != 0
+                or not math.isclose(actual_speed, speed, rel_tol=1e-5)
+            ):
+                raise ValueError(
+                    "Operating point differs from the requested alpha, beta or speed"
+                )
+            break
+    else:
+        raise ValueError("Operating-point header missing from pressure export")
+    panels = read_panel_cp(path)
+    if len(panels) != count:
+        raise ValueError(f"Expected {count} pressure rows, got {len(panels)}")
+    if set(panels["panel"]) != set(range(count)):
+        raise ValueError("Pressure panel IDs do not cover the solver mesh")
+    return panels
 
 
 def run_case(
@@ -95,7 +115,18 @@ def run_case(
     profile_stages: tuple[str, ...] = (),
     live_events: Callable[[Path], None] | None = None,
 ) -> Path:
-    case = _resolve_case(spec)
+    case = spec if isinstance(spec, CaseSpec) else spec.to_case_spec()
+    if isinstance(spec, RunSpec):
+        case = replace(case, analysis=replace(case.analysis, numerics=config.numerics))
+    numerics = case.analysis.numerics
+    alphas = case.analysis.alphas
+    if len(alphas) > 1 and instrument == "trace":
+        raise ValueError("Trace captures require one operating point")
+    if (
+        capture in {"kernel_pairs", "kernel_reference"}
+        and numerics.matrix_precision != "fp64"
+    ):
+        raise ValueError("Kernel captures require FP64")
     if blas_threads is not None and blas_threads < 1:
         raise ValueError("BLAS thread limit must be positive")
     if instrument == "off" and (
@@ -149,6 +180,8 @@ def run_case(
         family = f"wing-structured-{case.analysis.surface}-{geometry.span:g}x{geometry.chord:g}"
         if case.analysis.wake_streamwise_panels is not None:
             family += f"-wake{case.analysis.wake_streamwise_panels}"
+        if numerics.chordwise_panels is not None:
+            family += f"-{numerics.chordwise_panels}x{numerics.spanwise_panels}"
         center = None
     else:
         family = f"sphere-{case.mesh.policy}"
@@ -165,11 +198,12 @@ def run_case(
         "schema_version": 2,
         "benchmark": case.geometry.kind,
         "spec": case.to_legacy_spec_dict(),
+        "analysis": asdict(case.analysis),
         "geometry": asdict(case.geometry),
         "mesh_policy": asdict(case.mesh),
         "requested_triangles": case.mesh.target_triangles,
         "family": family,
-        "precision": "double",
+        "precision": "double" if numerics.matrix_precision == "fp64" else "single",
         "surface": case.analysis.surface,
         "requested_wake_streamwise_panels": case.analysis.wake_streamwise_panels,
         "requested_blas_threads": blas_threads,
@@ -283,6 +317,9 @@ def run_case(
                 ]
             )
             command.extend(["--potential-backend", case.analysis.potential_backend])
+            command.extend(numerics.native_arguments(wing=case.geometry.kind == "wing"))
+            for alpha in alphas[1:]:
+                command.extend(["--operating-alpha", str(alpha)])
             if case.analysis.surface == "thin":
                 command.append("--thin")
             if case.analysis.wake_streamwise_panels is not None:
@@ -297,6 +334,10 @@ def run_case(
             if quiet_solver:
                 command.append("--quiet")
         else:
+            if numerics != Numerics() or len(alphas) > 1:
+                raise ValueError(
+                    "Runtime numerical options and angle series require the native benchmark driver"
+                )
             if case.analysis.potential_backend != "reference":
                 raise ValueError("cpu-batched requires the native benchmark driver")
             assert mesh is not None
@@ -324,6 +365,7 @@ def run_case(
                 "potential_backend": case.analysis.potential_backend,
                 "surface": case.analysis.surface,
                 "wake_streamwise_panels": case.analysis.wake_streamwise_panels,
+                "analysis": asdict(case.analysis),
                 "geometry": asdict(case.geometry),
                 "mesh_policy": asdict(case.mesh),
             },
@@ -494,7 +536,7 @@ def run_case(
                 )
             if (
                 numerical["boundary_condition"] != "dirichlet"
-                or numerical["precision"] != "double"
+                or numerical["precision"] != manifest["precision"]
                 or numerical["thin_surfaces"] != (case.analysis.surface == "thin")
             ):
                 raise ValueError(
@@ -508,7 +550,23 @@ def run_case(
                 raise ValueError(
                     "Driver used a different streamwise wake discretization"
                 )
-            manifest["precision"] = numerical["precision"]
+            requested_numerical = {
+                "quadrature_order": numerics.quadrature_order,
+                "integral_method": numerics.integration_method,
+                "far_field_panel_lengths": numerics.far_field_threshold,
+            }
+            if case.geometry.kind == "wing":
+                requested_numerical.update(
+                    wake_length_factor=numerics.wake_length,
+                    wake_panel_growth=numerics.wake_growth,
+                )
+            if any(
+                numerical.get(key) != value
+                for key, value in requested_numerical.items()
+            ):
+                raise ValueError(
+                    "Driver used different quadrature, integration or wake settings"
+                )
         if "mesh_hash" in driver_summary:
             manifest["mesh_hash"] = driver_summary["mesh_hash"]
 
@@ -559,33 +617,17 @@ def run_case(
             raise ValueError(
                 f"Expected one operating-point export, found {len(exports)}"
             )
-        export = exports[0]
-        header = export.read_text(encoding="utf-8-sig").splitlines()
-        for index, line in enumerate(header[:-1]):
-            if line.split()[-1:] == ["VInf(m/s)"]:
-                alpha, beta, _, _, speed = map(float, header[index + 1].split())
-                if (
-                    not math.isclose(
-                        alpha, case.analysis.alpha, rel_tol=1e-5, abs_tol=1e-6
-                    )
-                    or beta != 0
-                    or not math.isclose(speed, case.analysis.speed, rel_tol=1e-5)
-                ):
-                    raise ValueError(
-                        "Operating point differs from the requested alpha, beta or speed"
-                    )
-                break
-        else:
-            raise ValueError("Operating-point header missing from pressure export")
-        panels = read_panel_cp(export)
-        expected_pressure = actual_triangles
-        if case.geometry.kind == "wing" and case.analysis.surface == "thick":
-            expected_pressure = driver_summary.get("pressure_panels")
-        if not isinstance(expected_pressure, int) or len(panels) != expected_pressure:
-            raise ValueError(
-                f"Expected {expected_pressure} pressure rows, got {len(panels)}"
-            )
-        manifest["pressure_panels"] = expected_pressure
+        operating_points = driver_summary.get("operating_points", [])
+        if driver_mode and [point.get("alpha") for point in operating_points] != list(
+            alphas
+        ):
+            raise ValueError("Driver returned different operating angles")
+        manifest["pressure_panels"] = actual_triangles
+        if driver_mode and driver_summary.get("pressure_panels") != actual_triangles:
+            raise ValueError("Native pressure export does not cover the solver mesh")
+        panels = _read_operating_pressure(
+            exports[0], alphas[0], case.analysis.speed, actual_triangles
+        )
         panels.to_csv(results / "panels.csv", index=False)
 
         if driver_mode:
@@ -619,6 +661,45 @@ def run_case(
                             thick=case.analysis.surface == "thick",
                         ),
                     )
+                if driver_mode:
+                    point_records = []
+                    for index, point in enumerate(operating_points):
+                        point_dir = results
+                        if index:
+                            point_dir = results / "operating-points" / str(index)
+                            point_dir.mkdir(parents=True)
+                            filename = f"pressure-{index}.txt"
+                            point_panels = _read_operating_pressure(
+                                raw / filename,
+                                alphas[index],
+                                case.analysis.speed,
+                                actual_triangles,
+                            )
+                            point_panels.to_csv(point_dir / "panels.csv", index=False)
+                            if case.geometry.kind == "sphere":
+                                assert center is not None
+                                compare_sphere(
+                                    point_panels,
+                                    surface,
+                                    center,
+                                    case.analysis.method,
+                                    alphas[index],
+                                ).to_csv(point_dir / "sphere.csv", index=False)
+                            else:
+                                write_json(
+                                    point_dir / "wing.json",
+                                    validate_wing(
+                                        surface,
+                                        actual_triangles,
+                                        point["aerodynamics"],
+                                        geometry=case.geometry,
+                                        thick=case.analysis.surface == "thick",
+                                    ),
+                                )
+                        point_records.append(
+                            {**point, "results": str(point_dir.relative_to(directory))}
+                        )
+                    manifest["operating_points"] = point_records
                 manifest["mesh"] = str(stl.relative_to(directory))
             except (OSError, ValueError, TypeError, RuntimeError) as error:
                 manifest["comparison_unavailable"] = str(error)

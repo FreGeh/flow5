@@ -23,7 +23,9 @@ def benchmark_kernels(
     capture = run / "results/kernel_pairs.json"
     manifest = json.loads((run / "manifest.json").read_text())
     if manifest["status"] != "succeeded" or not capture.is_file():
-        raise ValueError("Expected a successful run with a kernel_reference capture")
+        raise ValueError(
+            "Expected a successful run with a kernel_reference or kernel_pairs capture"
+        )
 
     root = Path(__file__).resolve().parents[3]
     source = root / "research/benchmarks/kernel_bench.cpp"
@@ -103,6 +105,9 @@ def benchmark_kernels(
                         "capture": str(run.resolve()),
                         "capture_sha256": sha256(capture),
                         "benchmark_source_sha256": sha256(source),
+                        "quadrature_interface_sha256": sha256(
+                            source.with_name("quadrature_contract.h")
+                        ),
                         "benchmark_binary_sha256": sha256(binary),
                         "compiler": subprocess.check_output(
                             [compiler, "--version"], text=True

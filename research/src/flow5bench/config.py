@@ -89,6 +89,75 @@ class MeshPolicy:
             )
 
 
+IntegrationMethod = Literal["nintcheu-fata", "carley"]
+MatrixPrecision = Literal["fp64", "fp32"]
+
+
+@dataclass(frozen=True)
+class Numerics:
+    """Runtime settings shared by configuration, CLI and the native driver."""
+
+    quadrature_order: int = 5
+    integration_method: IntegrationMethod = "nintcheu-fata"
+    matrix_precision: MatrixPrecision = "fp64"
+    far_field_threshold: float = 10.0
+    wake_length: float = 30.0
+    wake_growth: float = 1.1
+    chordwise_panels: int | None = None
+    spanwise_panels: int | None = None
+
+    def __post_init__(self):
+        if (
+            not isinstance(self.quadrature_order, int)
+            or not 1 <= self.quadrature_order <= 8
+        ):
+            raise ValueError("Quadrature order must be an integer from 1 to 8")
+        if self.integration_method not in {"nintcheu-fata", "carley"}:
+            raise ValueError("Unknown doublet integration method")
+        if self.matrix_precision not in {"fp64", "fp32"}:
+            raise ValueError("Unknown matrix precision")
+        if not all(
+            math.isfinite(x) and x > 0
+            for x in (self.far_field_threshold, self.wake_length, self.wake_growth)
+        ):
+            raise ValueError(
+                "Far-field threshold and wake factors must be positive and finite"
+            )
+        if (self.chordwise_panels is None) != (self.spanwise_panels is None):
+            raise ValueError("Set both chordwise and spanwise panel counts")
+        if self.chordwise_panels is not None and (
+            not isinstance(self.chordwise_panels, int)
+            or self.chordwise_panels < 2
+            or not isinstance(self.spanwise_panels, int)
+            or self.spanwise_panels < 1
+        ):
+            raise ValueError(
+                "Expected at least two chordwise and one spanwise panel per half-wing"
+            )
+
+    def native_arguments(self, *, wing: bool) -> list[str]:
+        values = {
+            "quadrature-order": self.quadrature_order,
+            "integration-method": self.integration_method,
+            "matrix-precision": self.matrix_precision,
+            "far-field-threshold": self.far_field_threshold,
+        }
+        if wing:
+            values.update(
+                {"wake-length": self.wake_length, "wake-growth": self.wake_growth}
+            )
+            if self.chordwise_panels is not None:
+                values.update(
+                    {
+                        "chordwise-panels": self.chordwise_panels,
+                        "spanwise-panels": self.spanwise_panels,
+                    }
+                )
+        return [
+            part for key, value in values.items() for part in (f"--{key}", str(value))
+        ]
+
+
 @dataclass(frozen=True)
 class AnalysisConfig:
     """Solver formulation and operating-point configuration."""
@@ -100,8 +169,18 @@ class AnalysisConfig:
     potential_backend: PotentialBackend = "reference"
     surface: Surface = "thick"
     wake_streamwise_panels: int | None = None
+    numerics: Numerics = Numerics()
+    additional_alphas: tuple[float, ...] = ()
+
+    @property
+    def alphas(self) -> tuple[float, ...]:
+        return (self.alpha, *self.additional_alphas)
 
     def __post_init__(self):
+        if not all(map(math.isfinite, self.alphas)) or len(set(self.alphas)) != len(
+            self.alphas
+        ):
+            raise ValueError("Operating angles must be finite and distinct")
         if self.surface not in {"thick", "thin"}:
             raise ValueError("Unknown surface formulation")
         if self.wake_streamwise_panels is not None and self.wake_streamwise_panels < 1:
@@ -130,10 +209,18 @@ class CaseSpec:
 
     def __post_init__(self):
         if self.analysis.potential_backend == "cpu-batched" and (
-            self.analysis.surface != "thick" or self.analysis.method != "linear"
+            self.analysis.surface != "thick"
+            or self.analysis.method != "linear"
+            or self.analysis.numerics.matrix_precision != "fp64"
         ):
-            raise ValueError("cpu-batched requires thick TriLinear panels")
+            raise ValueError("cpu-batched requires thick TriLinear panels in FP64")
         if self.geometry.kind == "sphere":
+            numerics = self.analysis.numerics
+            if numerics.chordwise_panels is not None or (
+                numerics.wake_length,
+                numerics.wake_growth,
+            ) != (Numerics().wake_length, Numerics().wake_growth):
+                raise ValueError("Explicit wing mesh and wake settings require a wing")
             if self.analysis.surface == "thin":
                 raise ValueError("Thin surfaces are supported only for wings")
             if self.analysis.wake_streamwise_panels is not None:
@@ -225,6 +312,7 @@ class Config:
     timeout: float
     meshes: dict[int, Mesh]
     sphere_driver: Path | None
+    numerics: Numerics = Numerics()
 
 
 def load_config(path: Path) -> Config:
@@ -249,7 +337,8 @@ def load_config(path: Path) -> Config:
                 tuple(mesh.get("center", [0, 0, 0])),
                 resolve(mesh["project"]) if "project" in mesh else None,
             )
-            for count, mesh in data["sphere"].get("meshes", {}).items()
+            for count, mesh in data.get("sphere", {}).get("meshes", {}).items()
         },
         resolve(flow["sphere_driver"]) if "sphere_driver" in flow else None,
+        Numerics(**data.get("numerics", {})),
     )

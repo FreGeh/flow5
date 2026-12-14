@@ -1,0 +1,37 @@
+{
+  "sphere · reference": {
+    "results": {
+      "rhs": {
+        "value": 3.530058
+      },
+      "body": {
+        "value": 8.386754
+      },
+      "lu": {
+        "value": 0.310867
+      },
+      "solve": {
+        "value": 0.052209
+      },
+      "velocity": {
+        "value": 0.15398
+      },
+      "loads": {
+        "value": 0.040026
+      },
+      "pressure": {
+        "value": 0.22225
+      }
+    },
+    "gradient": [
+      {
+        "stop": 0,
+        "bgColor": "#f7fbff"
+      },
+      {
+        "stop": 1,
+        "bgColor": "#9ecae1"
+      }
+    ]
+  }
+}

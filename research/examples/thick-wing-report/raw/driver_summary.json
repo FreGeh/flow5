@@ -1,0 +1,42 @@
+{
+    "actual_triangles": 268,
+    "aerodynamics": {
+        "cdi": 0.008097715175982442,
+        "cl": 0.40244319853654903
+    },
+    "influence_matrix_memory_mib": 4.9317626953125,
+    "matrix_size": 804,
+    "mesh_export_seconds": 0.000109768,
+    "mesh_hash": "b896234230d88d058aecc4bfd73ad20db90121a0b7215afd89e42ea6889cfa84",
+    "numerical_settings": {
+        "assembly_threads": 2,
+        "boundary_condition": "dirichlet",
+        "far_field_panel_lengths": 10,
+        "integral_method": "nintcheu-fata",
+        "lu_thread_limit": 1,
+        "precision": "double",
+        "quadrature_order": 5,
+        "thin_surfaces": false,
+        "viscous": false,
+        "vorton_wake": false,
+        "wake_length_factor": 30,
+        "wake_panel_growth": 1.1,
+        "wake_streamwise_panels": 5
+    },
+    "operating_points": [
+        {
+            "aerodynamics": {
+                "cdi": 0.008097715175982442,
+                "cl": 0.40244319853654903
+            },
+            "alpha": 5,
+            "pressure": "pressure.txt"
+        }
+    ],
+    "potential_backend": "reference",
+    "pressure_export_seconds": 0.001056355,
+    "pressure_panels": 268,
+    "quiet_solver": true,
+    "schema_version": 1,
+    "solver_seconds": 0.195320747
+}
