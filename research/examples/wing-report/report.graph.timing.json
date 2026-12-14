@@ -1,0 +1,43 @@
+{
+  "wing · reference": {
+    "results": {
+      "rhs": {
+        "value": 0.154904
+      },
+      "body": {
+        "value": 34.467159
+      },
+      "wake_mesh": {
+        "value": 0.575674
+      },
+      "wake": {
+        "value": 66.759478
+      },
+      "lu": {
+        "value": 1.124588
+      },
+      "solve": {
+        "value": 0.132843
+      },
+      "velocity": {
+        "value": 0.266919
+      },
+      "loads": {
+        "value": 5.605922
+      },
+      "pressure": {
+        "value": 0.356042
+      }
+    },
+    "gradient": [
+      {
+        "stop": 0,
+        "bgColor": "#f7fbff"
+      },
+      {
+        "stop": 1,
+        "bgColor": "#9ecae1"
+      }
+    ]
+  }
+}

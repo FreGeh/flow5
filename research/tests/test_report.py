@@ -120,14 +120,6 @@ def test_real_doxygen_formulas_update_and_unverified_sources_are_rejected(tmp_pa
         assert "Small verified formula." in report
         assert 'href="inputs/build-sources.tar.gz"' in report
         assert "void function()" not in report
-        assert 'id="calculation-workflow"' in report
-        assert "Build the right-hand side" in report
-        assert re.search(
-            r'href="#stage-[0-9a-f]{12}"[^>]*>[^<]*Build the right-hand side', report
-        ) or re.search(
-            r'href="#stage-[0-9a-f]{12}"[^>]*title="Build the right-hand side"',
-            report,
-        )
 
     manifest["solver_build"]["source_snapshot_sha256"] = "0" * 64
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))

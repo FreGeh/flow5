@@ -7,3 +7,6 @@ runs/
 /native/sphere-native
 /runs-baseline/
 /native/sphere-baseline
+node_modules/
+
+/examples/wing-report/report.graph.viewer.js

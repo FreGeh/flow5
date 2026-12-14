@@ -1,0 +1,745 @@
+[
+  {
+    "id": "wing · reference",
+    "nodes": [
+      {
+        "id": "mesh",
+        "label": "Panel geometry",
+        "namespace": "",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Geometry, mesh and boundary conditions from the run manifest."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "Unmeasured in this run"
+          }
+        ],
+        "incomingEdges": [],
+        "inputsMetadata": [],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel geometry and normals"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "rhs",
+        "label": "Unit right-hand sides",
+        "namespace": "",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Build independent boundary-condition vectors for the unit motions."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "0.154904 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "23.4493 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "unit_rhs"
+          },
+          {
+            "key": "System dimension",
+            "value": "384"
+          },
+          {
+            "key": "Stage contract · void PanelAnalysis::makeUnitRHSVectors",
+            "value": "Build the elementary translational and rotational right-hand sides. Thick Dirichlet panels integrate source influence. Thin panels use the normal component of the unit flow."
+          },
+          {
+            "key": "Source · void PanelAnalysis::makeUnitRHSVectors",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/panelanalysis.cpp#L503"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "mesh",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel geometry and normals"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "B · unit motion right-hand sides"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pairs",
+        "label": "Evaluate panel pairs",
+        "namespace": "Influence matrix",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Evaluate the panel interaction operator in row blocks."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "Unmeasured individually. Matrix worker scopes include evaluation and assembly."
+          },
+          {
+            "key": "Recorded operator",
+            "value": "Normal velocity"
+          },
+          {
+            "key": "Reference assembly source · void P3LinAnalysis::makeMatrixBlock",
+            "value": "Build three matrix rows per receiving triangle. The reference path selects potential for thick Dirichlet panels and normal velocity for thin or Neumann panels."
+          },
+          {
+            "key": "Source · void P3LinAnalysis::makeMatrixBlock",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/p3linanalysis.cpp#L125"
+          },
+          {
+            "key": "Observed normal-velocity operator · void Panel3::scalarProductDoubletVelocity",
+            "value": "Returns the scalar product of the basis functions of pDoubletPanel with the basis functions of this panel using Gaussian quadrature."
+          },
+          {
+            "key": "Source · void Panel3::scalarProductDoubletVelocity",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/panels/panels/panel3.cpp#L2514"
+          },
+          {
+            "key": "Source reference for the velocity basis · void Panel3::doubletBasisVelocity",
+            "value": "returns the velocity vector induced by the basis functions with unit doublet weights.\nPt the field point, in global coordinates V0 the velocity vector induced by basis function 0 at the field point, in global coordinates V1 the velocity vector induced by basis function 1 at the field point, in global coordinates V2 the velocity vector induced by basis function 2 at the field point, in global coordinates"
+          },
+          {
+            "key": "Source · void Panel3::doubletBasisVelocity",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/panels/panels/panel3.cpp#L2108"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "mesh",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel geometry and normals"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Weighted panel interactions"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "body",
+        "label": "Assemble body matrix",
+        "namespace": "Influence matrix",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Place weighted interactions into matrix rows. Timing covers the enclosing assembly scope."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "34.4672 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "23.6421 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "influence_matrix"
+          },
+          {
+            "key": "System dimension",
+            "value": "384"
+          },
+          {
+            "key": "Stage contract · void P3Analysis::makeInfluenceMatrix",
+            "value": "Assemble the dense triangular-panel influence matrix in disjoint receiving row ranges. The calling lane waits for all matrix workers."
+          },
+          {
+            "key": "Source · void P3Analysis::makeInfluenceMatrix",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/p3analysis.cpp#L1275"
+          },
+          {
+            "key": "Stage contract · void P3LinAnalysis::makeInfluenceMatrix",
+            "value": "Assemble the dense triangular-panel influence matrix in disjoint receiving row ranges. The calling lane waits for all matrix workers."
+          },
+          {
+            "key": "Source · void P3LinAnalysis::makeInfluenceMatrix",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/p3linanalysis.cpp#L65"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "pairs",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Weighted panel interactions"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "A_body · body influence matrix"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "wake_mesh",
+        "label": "Wake geometry",
+        "namespace": "",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Construct wake geometry from the trailing edge."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "0.575674 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "22.8097 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "make_wake_panels"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "mesh",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel geometry and normals"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Wake panels and trailing-edge connectivity"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "wake",
+        "label": "Add wake influence",
+        "namespace": "Influence matrix",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "A = A_body + A_wake"
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "66.7595 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "58.1146 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "wake_contribution"
+          },
+          {
+            "key": "System dimension",
+            "value": "384"
+          },
+          {
+            "key": "Stage contract · void PanelAnalysis::addWakeContribution",
+            "value": "Adds the contribution of the wake columns to the coefficients of the influence matrix Method: follow the method described in NASA 4023 eq. (44)\nadd the wake's doublet contribution to the matrix add the difference in potential at the trailing edge panels to the RHS Only a flat wake is considered. Wake roll-up has been tested but did not prove robust enough for implementation.\nAdd the wake influence to the assembled matrix using the trailing-edge coupling. Its cost depends on the geometry and wake discretization."
+          },
+          {
+            "key": "Source · void PanelAnalysis::addWakeContribution",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/panelanalysis.cpp#L586"
+          },
+          {
+            "key": "Source reference for configured wake method · void P3LinAnalysis::makeWakeMatrixBlock",
+            "value": ""
+          },
+          {
+            "key": "Source · void P3LinAnalysis::makeWakeMatrixBlock",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/p3linanalysis.cpp#L227"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "body",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          },
+          {
+            "sourceNodeId": "wake_mesh",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "1"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "A_body · body influence matrix"
+              }
+            ]
+          },
+          {
+            "id": "1",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Wake panels and trailing-edge connectivity"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "A · post-wake matrix"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "lu",
+        "label": "Pivoted LU factorization",
+        "namespace": "Linear system",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "P A = L U"
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "1.12459 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "126.571 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "lu_factorization"
+          },
+          {
+            "key": "System dimension",
+            "value": "384"
+          },
+          {
+            "key": "Stage contract · bool PanelAnalysis::LUfactorize",
+            "value": "Solves the linear system for the unit RHS, using LU decomposition\nFactor the assembled matrix in place. Dense LU has cubic leading-order cost in the system dimension. Fortran LAPACK interprets the row-major buffer as the transpose of the mathematical system.\n\\[ P A_{\\mathrm{storage}} = L U \\]"
+          },
+          {
+            "key": "Source · bool PanelAnalysis::LUfactorize",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/panelanalysis.cpp#L218"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "wake",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "A · post-wake matrix"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "LU factors and pivots"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "solve",
+        "label": "Solve unit systems",
+        "namespace": "Linear system",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "A X = B"
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "0.132843 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "127.711 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "back_substitution"
+          },
+          {
+            "key": "System dimension",
+            "value": "384"
+          },
+          {
+            "key": "Stage contract · void P3LinAnalysis::backSubUnitRHS",
+            "value": "Solves the linear system for the unit RHS, using LU decomposition\nSolve the elementary right-hand sides using the existing factors and pivots. GETRS uses a transpose solve to account for the storage convention."
+          },
+          {
+            "key": "Source · void P3LinAnalysis::backSubUnitRHS",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/p3linanalysis.cpp#L488"
+          },
+          {
+            "key": "Stage contract · void PanelAnalysis::backSubUnitRHS",
+            "value": "Solves the linear system for the unit RHS, using LU decomposition\nSolve the elementary right-hand sides using the existing factors and pivots. GETRS uses a transpose solve to account for the storage convention."
+          },
+          {
+            "key": "Source · void PanelAnalysis::backSubUnitRHS",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/panelanalysis.cpp#L270"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "lu",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          },
+          {
+            "sourceNodeId": "rhs",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "1"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "LU factors and pivots"
+              }
+            ]
+          },
+          {
+            "id": "1",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "B · unit motion right-hand sides"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "X · elementary strengths"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "velocity",
+        "label": "Reconstruct unit velocities",
+        "namespace": "Aerodynamics",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Compute local panel velocities induced by the elementary solutions."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "0.266919 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "127.858 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "unit_panel_velocities"
+          },
+          {
+            "key": "Stage contract · void P3LinAnalysis::makeLocalVelocities",
+            "value": "Makes the unit local velocity vectors from the unit doublet strengths. Used for moment calculations in stability analysis of 3d panels. Also used to make the Cp coefficients for each aoa. Unlike in uniform methods, vVelocity vectors are in global coordinates because there are no reference frames at the nodes.\nReconstruct local velocity responses from the solved nodal doublet strengths and map them onto the panel mesh."
+          },
+          {
+            "key": "Source · void P3LinAnalysis::makeLocalVelocities",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/p3linanalysis.cpp#L627"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "mesh",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          },
+          {
+            "sourceNodeId": "solve",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "1"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel geometry and normals"
+              }
+            ]
+          },
+          {
+            "id": "1",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "X · elementary strengths"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Unit panel velocities"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "loads",
+        "label": "Evaluate operating point",
+        "namespace": "Aerodynamics",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Combine unit solutions at the specified operating condition and compute pressure and loads."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "5.60592 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "128.185 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "operating_point"
+          },
+          {
+            "key": "Stage contract · bool PlaneTask::T123458Loop",
+            "value": "Combine elementary solutions for the requested flow direction, reconstruct velocities, then compute pressure and forces."
+          },
+          {
+            "key": "Source · bool PlaneTask::T123458Loop",
+            "value": "https://github.com/FreGeh/flow5/blob/9200b504dc2c6c8e2c63322906f0ba3840489c7d/flow5-lib/analysis3d/planetask.cpp#L2173"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "solve",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          },
+          {
+            "sourceNodeId": "velocity",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "1"
+          },
+          {
+            "sourceNodeId": "mesh",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "2"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "X · elementary strengths"
+              }
+            ]
+          },
+          {
+            "id": "1",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Unit panel velocities"
+              }
+            ]
+          },
+          {
+            "id": "2",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel geometry and normals"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Pressure and loads"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pressure",
+        "label": "Pressure results",
+        "namespace": "",
+        "attrs": [
+          {
+            "key": "Operation",
+            "value": "Export panel pressures for validation."
+          },
+          {
+            "key": "Observed elapsed",
+            "value": "0.356042 ms"
+          },
+          {
+            "key": "First recorded start",
+            "value": "133.796 ms from first scope"
+          },
+          {
+            "key": "Stage",
+            "value": "export_pressure"
+          }
+        ],
+        "incomingEdges": [
+          {
+            "sourceNodeId": "loads",
+            "sourceNodeOutputId": "0",
+            "targetNodeInputId": "0"
+          }
+        ],
+        "inputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Pressure and loads"
+              }
+            ]
+          }
+        ],
+        "outputsMetadata": [
+          {
+            "id": "0",
+            "attrs": [
+              {
+                "key": "Quantity",
+                "value": "Panel Cp"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

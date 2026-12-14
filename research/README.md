@@ -137,7 +137,7 @@ The manifest records the effective panel and polar settings, assembly worker cou
 
 The [historical wing example](examples/wing-report/README.md) includes a rendered report, workflow preview, and recorded run data. Generate a report from that fixture or from a new run.
 
-Install Quarto and the optional reporting group. Graphviz (`dot`) renders the clickable vertical workflow. A linked list is used when Graphviz is unavailable. Doxygen provides archived source descriptions and equations when installed. The solver and the Perfetto exporter work independently of the reporting group.
+Install Quarto and the optional reporting group. Doxygen provides archived source descriptions and equations when installed. The solver and the Perfetto exporter work independently of the reporting group.
 
 ```bash
 cd research
@@ -147,11 +147,25 @@ uv run --group reporting bench report RUN_ID --compare OTHER_RUN_ID
 uv run bench trace RUN_ID
 ```
 
-Open the returned HTML file locally. Start with the top-to-bottom workflow and click a step to reach its recorded operator, mathematical context, and source links. Open Timings for the searchable performance table, or Numerical results for validation. The phase chart shows elapsed interval unions. The table labels the separate accumulated worker durations. The numerical section includes sphere pressure errors or single-run wing coefficients, and plots a bounded matrix and an actual captured interaction when available. Use `--depth 2` or higher to show a table of contents.
+Open the returned HTML for the timing table and numerical validation. The phase chart shows elapsed interval unions. The table labels the separate accumulated worker durations. The numerical section includes sphere pressure errors or single-run wing coefficients, and plots a bounded matrix and an actual captured interaction when available. Use `--depth 2` or higher to show a table of contents.
 
 The report uses Quarto's standard Cosmo layout, offline itables resources and native MathML from the Doxygen equations. Historical source comes from the verified Git revision or the hashed snapshot. Documentation for a candidate implementation appears with its evidence role, and stages without pair evidence label the operator unknown. Source and timing availability are explicit. The HTML has embedded visual assets. Keep it alongside the run directory to preserve the raw artifact and trace links.
 
 Open the adjacent `.perfetto.json` in Perfetto UI with **Open trace file** for the concurrent timeline. The source JSONL remains the canonical profile. The Perfetto worker lanes represent logical solver threads. [Perfetto import formats](https://perfetto.dev/docs/getting-started/other-formats) · [Framework evaluation](docs/reporting-evaluation.md)
+
+### Explore the computational graph
+[Viewer experiments and selection](docs/computation-graph-evaluation.md).
+
+From `research/`, install the pinned upstream web component and generate the graph for a TriLinear sphere or wing run:
+
+```bash
+npm install --no-save --package-lock=false ai-edge-model-explorer-visualizer@0.2.0
+uv run bench graph examples/wing-report --output runs/wing.graph.html
+```
+
+Open the returned HTML directly in Chromium or another WebGL-capable browser. Keep its adjacent `.viewer.js` file with it. Expand a namespace to see its operations, then select an operation for equations, input and output quantities, source references, and the first recorded start. The overlay displays measured elapsed scope duration. Open Perfetto for the sequence and overlap of worker events. The graph uses mathematical dependencies, so separate branches can appear even when their measured execution is sequential.
+
+`bench graph --json-only` writes stock Model Explorer graph and node-data files. `bench report` also exports these for supported runs, with a link to the embedded viewer when the npm bundle is installed. Quarto keeps the rendered equations, scientific plots, and numeric validation together.
 
 ### Choose what to record
 

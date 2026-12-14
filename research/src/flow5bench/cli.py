@@ -458,6 +458,51 @@ def trace(run_id: str, output: Path | None = None, config: Path | None = None):
 
 
 @app.command()
+def graph(
+    run_id: str,
+    output: Path | None = None,
+    config: Path | None = None,
+    visualizer: Path | None = None,
+    json_only: bool = typer.Option(
+        False, help="Export Model Explorer JSON without the viewer."
+    ),
+):
+    """Explore the TriLinear numerical dataflow in Model Explorer."""
+    from .computation_graph import VISUALIZER, export_computation_graph, write_explorer
+    from .report_data import Run
+
+    try:
+        run = _artifact_run(run_id, config)
+        target = output or run / "report.graph.html"
+        if target.suffix != (".json" if json_only else ".html"):
+            raise ValueError(
+                "Use a .json output with --json-only or a .html output for the viewer"
+            )
+        model, timing = export_computation_graph(
+            Run.load(run), target.with_suffix(".json")
+        )
+        if json_only:
+            typer.echo(model)
+            typer.echo(timing)
+        else:
+            report = run / "report.html"
+            trace_path = run / "report.perfetto.json"
+            typer.echo(
+                write_explorer(
+                    model,
+                    timing,
+                    target,
+                    visualizer or VISUALIZER,
+                    report if report.is_file() else None,
+                    trace_path if trace_path.is_file() else None,
+                )
+            )
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
 def report(
     run_id: str,
     output: Path | None = None,
@@ -467,7 +512,7 @@ def report(
         int, typer.Option(min=0, help="Increase the report table-of-contents depth.")
     ] = 1,
 ):
-    """Write an offline report with workflow, stages, formulas and validation."""
+    """Write offline timings, formulas, validation and a Model Explorer graph export."""
     from .report import write_report
 
     try:

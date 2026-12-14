@@ -13,8 +13,13 @@ from urllib.parse import quote
 import numpy as np
 import pandas as pd
 
+from .computation_graph import (
+    VISUALIZER,
+    export_computation_graph,
+    supports_graph,
+    write_explorer,
+)
 from .report_data import (
-    PHASES,
     Run,
     comparison_controls,
     interval_union,
@@ -86,136 +91,6 @@ def _source_link(
     return f"{_md(name)} · " + _asset(
         run / "inputs/build-sources.tar.gz", output, "Verified source archive"
     )
-
-
-def _workflow(data: Run) -> str:
-    groups = {
-        "Preparation": [
-            ("Prepare geometry and panels", PHASES["Setup"] + ("make_wake_panels",))
-        ],
-        "System assembly": [
-            ("Build the right-hand side", ("unit_rhs",)),
-            ("Assemble the influence matrix", ("influence_matrix",)),
-            ("Apply the wake contribution", ("wake_contribution",)),
-        ],
-        "Solution": [
-            ("Factor and solve the linear system", PHASES["Linear solve"]),
-            ("Compute pressure and loads", PHASES["Velocities and loads"]),
-        ],
-        "Output": [("Export results", PHASES["Export"])],
-    }
-    graph = [
-        "digraph workflow {",
-        'graph [rankdir=TB, bgcolor="transparent", ranksep=0.25, nodesep=0.16, fontname="Helvetica", fontsize=12, fontcolor="#455468", labeljust=l];',
-        'node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=12, color="#bac6ce", margin="0.18,0.10", width=3.8];',
-        'edge [color="#82909e", arrowsize=0.65];',
-    ]
-    # Use one common denominator including setup and export.
-    total = interval_union(list(data.scopes.values()))
-    previous = None
-    fallback = []
-    for group_index, (group, steps) in enumerate(groups.items()):
-        graph.append(
-            f'subgraph cluster_{group_index} {{ label="{group}"; style="rounded,filled"; fillcolor="#f5f7f9"; color="#d3dbe1"; margin=12;'
-        )
-        for title, stages in steps:
-            paths = [
-                path for stage in stages for path in data.paths if path[-1] == stage
-            ]
-            if not paths:
-                continue
-            rows = [row for path in paths for row in data.paths[path]]
-            ns = interval_union(rows)
-            share = ns / total if total else 0
-            fill = (
-                "#f4a261"
-                if share >= 0.25
-                else "#ffe1ae"
-                if share >= 0.05
-                else "#f9fcff"
-            )
-            timing = f"{_elapsed(ns)} · {share:.1%}"
-            node = f"n{len(fallback)}"
-            anchor = _anchor(paths[0])
-            label_html = f'<B>{title}</B><BR/><FONT POINT-SIZE="11">{timing}</FONT>'
-            graph.append(
-                f'{node} [label=<{label_html}>, fillcolor="{fill}", URL="#{anchor}", tooltip="{title}"];'
-            )
-            if previous:
-                graph.append(f"{previous} -> {node};")
-            previous = node
-            fallback.append(f"- [{title}](#{anchor}) · {timing}")
-            parents = {row["id"] for row in rows}
-            workers = [
-                row
-                for row in data.scopes.values()
-                if row["parent"] in parents
-                and row["lane"] != data.scopes[row["parent"]]["lane"]
-                and row["elapsed_ns"] > 0
-            ]
-            lanes = sorted({row["lane"] for row in workers})
-            if len(lanes) < 2:
-                continue
-            # Sweep half-open intervals to count distinct simultaneously active lanes.
-            active = {}
-            peak = 0
-            events = sorted(
-                (t, delta, row["lane"])
-                for row in workers
-                for t, delta in (
-                    (row["start_ns"], 1),
-                    (row["start_ns"] + row["elapsed_ns"], -1),
-                )
-            )
-            for _, delta, lane in events:
-                active[lane] = active.get(lane, 0) + delta
-                if not active[lane]:
-                    del active[lane]
-                peak = max(peak, len(active))
-            if peak < 2:
-                continue
-            # A compact row inside the stage shows measured worker activity.
-            cells = []
-            if len(lanes) <= 3:
-                for lane in lanes:
-                    elapsed = interval_union(
-                        [row for row in workers if row["lane"] == lane]
-                    )
-                    cells.append(
-                        f'<TD BGCOLOR="#e0edf3">Lane {lane}<BR/>{_elapsed(elapsed)}</TD>'
-                    )
-            else:
-                cells.append(f'<TD BGCOLOR="#e0edf3">{len(lanes)} recorded lanes</TD>')
-            panel = f'<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="3" CELLPADDING="4"><TR><TD COLSPAN="{len(cells)}">Peak parallel lanes · {peak}</TD></TR><TR>{"".join(cells)}</TR></TABLE>'
-            graph.append(
-                f'{node}_workers [shape=plain, width=0, fontsize=10, style="", label=<{panel}>];'
-            )
-            graph.append(
-                f"{node} -> {node}_workers [style=dotted, arrowhead=none, constraint=false];"
-            )
-            graph.append(f"{{ rank=same; {node}; {node}_workers; }}")
-            fallback[-1] += f" · peak parallel lanes {peak}"
-        graph.append("}")
-    if not fallback:
-        return "No workflow stages were recorded for this run."
-    legend = "Each step shows elapsed time and its share of the recorded workflow. Amber marks 5% or more, orange 25% or more. Parallel lane times overlap within their step."
-    if dot := shutil.which("dot"):
-        result = subprocess.run(
-            [dot, "-Tsvg"],
-            input="\n".join([*graph, "}"]),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0 and "<svg " in result.stdout:
-            svg = result.stdout[result.stdout.index("<svg ") :]
-            return (
-                legend
-                + '\n\n```{=html}\n<div class="overflow-auto">'
-                + svg
-                + "</div>\n```"
-            )
-    return legend + "\n\n" + "\n".join(fallback)
 
 
 def _details(data: Run, docs, output: Path) -> list[str]:
@@ -557,6 +432,28 @@ def write_report(
         ]
     else:
         assets = ["No structured trace was recorded."]
+    graph_links = []
+    if supports_graph(data):
+        graph, timing = export_computation_graph(
+            data, output.with_suffix(".graph.json"), docs
+        )
+        if VISUALIZER.is_file():
+            explorer = write_explorer(
+                graph,
+                timing,
+                output.with_suffix(".graph.html"),
+                VISUALIZER,
+                output,
+                trace if data.scopes else None,
+            )
+            graph_links.append(_asset(explorer, output, "Open computational graph"))
+        else:
+            graph_links.extend(
+                (
+                    _asset(graph, output, "Model Explorer graph"),
+                    _asset(timing, output, "Timing overlay"),
+                )
+            )
     with TemporaryDirectory(prefix="flow5-quarto-") as directory:
         workspace = Path(directory)
         content = [
@@ -580,9 +477,7 @@ def write_report(
         if data.scopes:
             links.append(assets[0])
         content += [
-            " · ".join(links),
-            "## Calculation workflow",
-            _workflow(data),
+            " · ".join([*graph_links, *links]),
         ]
         content.append("## Performance")
         metrics = run / "results/metrics.json"
