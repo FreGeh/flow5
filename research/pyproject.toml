@@ -10,6 +10,7 @@ bench = "flow5bench.cli:app"
 [dependency-groups]
 dev = ["ruff", "ty", "pytest"]
 analysis = ["jupyterlab", "ipykernel"]
+reporting = ["itables==2.8.0"]
 
 [build-system]
 requires = ["hatchling"]

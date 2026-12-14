@@ -463,7 +463,9 @@ def report(
     output: Path | None = None,
     compare: str | None = None,
     config: Path | None = None,
-    depth: Annotated[int, typer.Option(min=0)] = 1,
+    depth: Annotated[
+        int, typer.Option(min=0, help="Increase the report table-of-contents depth.")
+    ] = 1,
 ):
     """Write an offline report with workflow, stages, formulas and validation."""
     from .report import write_report

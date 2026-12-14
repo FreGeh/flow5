@@ -33,6 +33,7 @@ class SourceDocs:
     files: dict[str, bytes] = field(default_factory=dict)
     stages: dict[str, list[StageDoc]] = field(default_factory=dict)
     notice: str = ""
+    members: dict[str, StageDoc] = field(default_factory=dict)
 
 
 def _safe_path(name: str) -> str:
@@ -118,7 +119,19 @@ def _plain(node: ET.Element) -> str:
     )
 
 
-def read_doxygen(xml_dir: Path) -> dict[str, list[StageDoc]]:
+RELATED_MEMBERS = {
+    "Panel3::scalarProductDoubletVelocity",
+    "Panel3::doubletBasisVelocity",
+    "P3LinAnalysis::makeWakeMatrixBlock",
+    "P3LinAnalysis::scalarProductWake",
+    "P3UniAnalysis::makeWakeMatrixBlock",
+}
+
+
+def read_doxygen(
+    xml_dir: Path,
+    members: dict[str, StageDoc] | None = None,
+) -> dict[str, list[StageDoc]]:
     stages: dict[str, list[StageDoc]] = {}
     for path in sorted(xml_dir.glob("*.xml")):
         for member in ET.parse(path).iter("memberdef"):
@@ -134,7 +147,12 @@ def read_doxygen(xml_dir: Path) -> dict[str, list[StageDoc]]:
                     if words and STAGE_ID.fullmatch(words[0]):
                         ids.add(words[0])
             location = member.find("location")
-            if not ids or location is None or not location.get("file"):
+            name = member.findtext("qualifiedname") or ""
+            if (
+                (not ids and name not in RELATED_MEMBERS)
+                or location is None
+                or not location.get("file")
+            ):
                 continue
             doc = StageDoc(
                 title=member.findtext("definition")
@@ -154,6 +172,8 @@ def read_doxygen(xml_dir: Path) -> dict[str, list[StageDoc]]:
                     for formula in section.iter("formula")
                 ),
             )
+            if members is not None and name in RELATED_MEMBERS:
+                members[name] = doc
             for stage in sorted(ids):
                 bucket = stages.setdefault(stage, [])
                 if doc not in bucket:
@@ -190,6 +210,7 @@ def documentation(run: Path, manifest: dict) -> SourceDocs:
                 files,
                 notice=f"Doxygen could not generate XML. {result.stderr.strip()}",
             )
-        stages = read_doxygen(xml)
+        members: dict[str, StageDoc] = {}
+        stages = read_doxygen(xml, members)
     note = "" if stages else "This source revision has no Doxygen stage annotations"
-    return SourceDocs(identity, files, stages, note)
+    return SourceDocs(identity, files, stages, note, members)

@@ -1,595 +1,672 @@
-"""Offline flow5 report composed from sealed sources and persisted run artifacts."""
+"""Render a portable Quarto report from stored flow5 measurements."""
 
-import base64
-import csv
 import hashlib
-import io
-import json
 import math
 import os
-from collections import defaultdict
-from functools import lru_cache
+import shutil
+import subprocess
 from html import escape
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
-from .profile import interaction_counts, read_profile
-from .stage_docs import ROOT, SourceDocs, documentation
-from .terminal import DRIVER_STAGES, PROFILE_STAGES, duration
+import numpy as np
+import pandas as pd
+
+from .report_data import (
+    PHASES,
+    Run,
+    comparison_controls,
+    interval_union,
+    label,
+    operator_label,
+    stage_documentation,
+)
+from .stage_docs import documentation
+from .terminal import duration, read_json
 from .trace import export_trace
 
-PHASES = (
-    (
-        "Setup",
-        (
-            "initialize_gmsh",
-            "load_project",
-            "generate_geometry",
-            "prepare_plane",
-            "configure_analysis",
-            "configure_task",
-            "initialize_task",
-        ),
-    ),
-    ("Unit RHS", ("unit_rhs",)),
-    ("Influence matrix", ("influence_matrix",)),
-    ("Wake coupling", ("make_wake_panels", "wake_contribution")),
-    ("Linear solve", ("lu_factorization", "back_substitution")),
-    ("Velocities & loads", ("unit_panel_velocities", "operating_point")),
-    ("Export", ("export_pressure", "export_mesh")),
-)
 
-LABELS = {
-    **DRIVER_STAGES,
-    **PROFILE_STAGES,
-    "load_project": "Load project",
-    "generate_geometry": "Generate geometry",
-}
-UNMEASURED = "Unmeasured"
+def _anchor(path: tuple[str, ...]) -> str:
+    return "stage-" + hashlib.sha256("/".join(path).encode()).hexdigest()[:12]
 
 
-def _text(value: object) -> str:
-    return escape(str(value))
+def _md(value: object) -> str:
+    text = escape(str(value).replace("\n", " "))
+    for token in ("\\", "`", "*", "_", "[", "]", "|", "$"):
+        if token == "|":
+            text = text.replace(token, "&#124;")
+        else:
+            text = text.replace(token, "\\" + token)
+    return text
 
 
-def _label(stage: str) -> str:
-    return LABELS.get(stage, stage.replace("_", " ").capitalize()).strip()
+def _table(headers, rows) -> str:
+    return "\n".join(
+        [
+            "| " + " | ".join(headers) + " |",
+            "| " + " | ".join("---" for _ in headers) + " |",
+        ]
+        + ["| " + " | ".join(_md(value) for value in row) + " |" for row in rows]
+    )
 
 
-def _id(prefix: str, value: str) -> str:
-    return prefix + hashlib.sha256(value.encode()).hexdigest()[:16]
+def _facts(fields: dict) -> str:
+    return _table(("Measure", "Value"), fields.items())
 
 
-def _relative(path: Path, output: Path) -> str:
-    return quote(os.path.relpath(path.resolve(), output.parent.resolve()), safe="/")
+def _asset(path: Path, output: Path, text: str | None = None) -> str:
+    url = quote(os.path.relpath(path.resolve(), output.parent), safe="/")
+    return f"[{_md(text or path.name)}]({url})"
 
 
-def _link(path: Path, output: Path, label: str) -> str:
-    return f'<a href="{_relative(path, output)}">{_text(label)}</a>'
+def _elapsed(ns: int | None) -> str:
+    return "Unmeasured" if ns is None else duration(ns / 1e9)
 
 
-def _json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _interval_union(rows: list[dict]) -> int:
-    end = total = 0
-    for start, stop in sorted(
-        (r["start_ns"], r["start_ns"] + r["elapsed_ns"]) for r in rows
-    ):
-        total += max(0, stop - max(start, end))
-        end = max(end, stop)
-    return total
-
-
-def _ms(ns: int | None) -> str:
-    return UNMEASURED if ns is None else duration(ns / 1e9)
-
-
-def _paths(
-    rows: list[dict],
-) -> tuple[dict[tuple[str, ...], list[dict]], dict[int, dict]]:
-    scopes = {r["id"]: r for r in rows if r["kind"] == "scope"}
-    ancestors: dict[int, tuple[str, ...]] = {0: ()}
-    buckets: dict[tuple[str, ...], list[dict]] = defaultdict(list)
-    for row in sorted(scopes.values(), key=lambda r: r["id"]):
-        chain = ancestors[row["parent"]] + (row.get("stage_id", row["name"]),)
-        buckets[chain].append(row)
-        ancestors[row["id"]] = chain
-    return dict(buckets), scopes
-
-
-@lru_cache(maxsize=256)
-def _formula(tex: str) -> str:
-    """Render supported Doxygen LaTeX into a self-contained accessible SVG."""
-    from matplotlib.mathtext import math_to_image
-
-    compact = " ".join(tex.split())
-    for start, stop in (("\\[", "\\]"), ("\\(", "\\)"), ("$", "$")):
-        if compact.startswith(start) and compact.endswith(stop):
-            compact = compact[len(start) : -len(stop)].strip()
+def _math(tex: str) -> str:
+    value = tex.strip()
+    for start, stop in ((r"\[", r"\]"), (r"\(", r"\)"), ("$", "$")):
+        if value.startswith(start) and value.endswith(stop):
+            value = value[len(start) : -len(stop)].strip()
             break
-    buffer = io.BytesIO()
-    try:
-        math_to_image(f"${compact}$", buffer, format="svg", dpi=150)
-    except ValueError:
-        return f'<pre class="formula">{_text(tex)}</pre>'
-    image = base64.b64encode(buffer.getvalue()).decode("ascii")
-    return f'<img class="formula" src="data:image/svg+xml;base64,{image}" alt="{_text(compact)}">'
+    return "$$\n" + value + "\n$$"
 
 
-class SourceLinks:
-    def __init__(self, docs: SourceDocs):
-        self.docs = docs
-        self.snippets: dict[tuple[str, int], str] = {}
-
-    def add(self, file: str, line: int) -> str:
-        label = f"{file}:{line}"
-        raw = self.docs.files.get(file)
-        if raw is None:
-            return f'<span class="muted">{_text(label)} · source unavailable</span>'
-        key = (file, line)
-        anchor = _id("source-", label)
-        if key not in self.snippets:
-            lines = raw.decode("utf-8", errors="replace").splitlines()
-            start = max(1, line - 5)
-            stop = min(len(lines), line + 8)
-            if start > stop:
-                return f'<span class="muted">{_text(label)} · line unavailable</span>'
-            body = "\n".join(
-                f'<span class="{"hit" if number == line else "source-line"}">{number:>5}  {_text(lines[number - 1])}</span>'
-                for number in range(start, stop + 1)
-            )
-            self.snippets[key] = (
-                f'<details id="{anchor}"><summary>{_text(label)}</summary><pre>{body}</pre></details>'
-            )
-        return f'<a class="source" href="#{anchor}">{_text(label)}</a>'
-
-
-def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
-    return (
-        '<div class="table-wrap"><table><thead><tr>'
-        + "".join(f'<th scope="col">{_text(header)}</th>' for header in headers)
-        + "</tr></thead><tbody>"
-        + "".join(
-            "<tr>" + "".join(f"<td>{value}</td>" for value in row) + "</tr>"
-            for row in rows
-        )
-        + "</tbody></table></div>"
-    )
-
-
-def _facts(mapping: dict) -> str:
-    return (
-        '<dl class="facts">'
-        + "".join(
-            f"<dt>{_text(str(key).replace('_', ' '))}</dt><dd>{_text(value)}</dd>"
-            for key, value in mapping.items()
-        )
-        + "</dl>"
-    )
-
-
-def _math_docs(stage: str, links: SourceLinks) -> str:
-    entries = links.docs.stages.get(stage, [])
-    if not entries:
-        return '<p class="muted">No stage documentation for this source revision.</p>'
-    parts = []
-    for doc in entries:
-        text = "".join(f"<p>{_text(paragraph)}</p>" for paragraph in doc.paragraphs)
-        equations = "".join(_formula(value) for value in doc.formulas)
-        parts.append(
-            f'<details class="math"><summary>{_text(doc.title)}</summary>'
-            f'<div class="detail-body">{links.add(doc.file, doc.line)}{text}{equations}</div></details>'
-        )
-    return (
-        '<div class="math-list"><h4>Implementation and mathematics</h4>'
-        + "".join(parts)
-        + "</div>"
-    )
-
-
-def _details(
-    rows: list[dict],
-    links: SourceLinks,
-    run: Path,
-    output: Path,
-    depth: int,
-) -> tuple[str, dict[tuple[str, ...], list[dict]]]:
-    buckets, scopes = _paths(rows)
-    children: dict[tuple[str, ...], list[tuple[str, ...]]] = defaultdict(list)
-    for chain in buckets:
-        children[chain[:-1]].append(chain)
-    diagnostics: dict[int, list[dict]] = defaultdict(list)
-    for row in rows:
-        if row["kind"] not in {"scope", "kernel_pair"}:
-            diagnostics[row["parent"]].append(row)
-
-    def render(chain: tuple[str, ...]) -> str:
-        group = buckets[chain]
-        elapsed = _interval_union(group)
-        self_ns = sum(r["self_lane_ns"] for r in group)
-        worker_ns = sum(
-            r["elapsed_ns"]
-            for r in group
-            if r["parent"] and scopes[r["parent"]]["lane"] != r["lane"]
-        )
-        call_rows = []
-        events = []
-        for row in group:
-            link = (
-                links.add(row["file"], row["line"])
-                if row.get("file") and row.get("line")
-                else "Call-site unavailable"
-            )
-            call_rows.append(
-                (
-                    f"#{row['id']}",
-                    _text(row["lane"]),
-                    _ms(row["elapsed_ns"]),
-                    _ms(row["self_lane_ns"]),
-                    link,
-                )
-            )
-            for event in diagnostics[row["id"]]:
-                details = {
-                    k: v
-                    for k, v in event.items()
-                    if k not in {"kind", "parent", "file"}
-                }
-                filename = event.get("file")
-                asset = ""
-                if filename and Path(filename).name == filename:
-                    asset = " · " + _link(run / "raw" / filename, output, filename)
-                events.append(
-                    f"<li><strong>{_text(event['kind'])}</strong> · #{row['id']} "
-                    f"<code>{_text(json.dumps(details, ensure_ascii=False))}</code>{asset}</li>"
-                )
-        diagnostics_html = (
-            '<details><summary>Diagnostics and artifacts</summary><ul class="diagnostics">'
-            + "".join(events)
-            + "</ul></details>"
-            if events
-            else ""
-        )
-        timing = _facts(
-            {
-                "Calls": len(group),
-                "Elapsed union": _ms(elapsed),
-                "Exclusive duration summed across lanes": _ms(self_ns),
-                "Cross-lane worker duration": _ms(worker_ns) if worker_ns else "—",
-            }
-        )
-        opened = " open" if len(chain) <= depth else ""
-        anchor = _id("scope-", "/".join(chain))
-        return (
-            f'<details class="stage" id="{anchor}"{opened}><summary><span>{_text(_label(chain[-1]))}'
-            f" <small>{_text(chain[-1])}</small></span><strong>{_ms(elapsed)}</strong></summary>"
-            '<div class="detail-body">'
-            + timing
-            + _math_docs(chain[-1], links)
-            + "<details><summary>Calls, lanes and source locations</summary>"
-            + _table(
-                ("Event", "Lane", "Elapsed", "Same-lane self", "Call site"), call_rows
-            )
-            + "</details>"
-            + diagnostics_html
-            + "".join(render(child) for child in children[chain])
-            + "</div></details>"
-        )
-
-    return "".join(render(root) for root in children[()]), buckets
-
-
-def _comparison(
-    before: dict, after: dict, first: list[dict], second: list[dict], label: str
+def _source_link(
+    run: Path, output: Path, files: dict, file: str, line: int, revision: str | None
 ) -> str:
-    checks = (
-        ("mesh", before.get("mesh_hash"), after.get("mesh_hash")),
-        ("case settings", before.get("spec"), after.get("spec")),
-        (
-            "numerical settings",
-            before.get("numerical_settings"),
-            after.get("numerical_settings"),
-        ),
-        (
-            "instrumentation",
-            before.get("instrumentation"),
-            after.get("instrumentation"),
-        ),
-        ("logging", before.get("quiet_solver"), after.get("quiet_solver")),
-        ("host", before.get("host"), after.get("host")),
-        (
-            "build mode",
-            before.get("solver_build", {}).get("mode"),
-            after.get("solver_build", {}).get("mode"),
-        ),
-        (
-            "solver source",
-            before.get("solver_build", {}).get("source_digest"),
-            after.get("solver_build", {}).get("source_digest"),
-        ),
-        (
-            "numerical libraries",
-            before.get("solver_build", {}).get("numerical_dependencies"),
-            after.get("solver_build", {}).get("numerical_dependencies"),
-        ),
-    )
-    differences = [name for name, a, b in checks if a != b or a is None]
-    status = (
-        "Matched comparison settings"
-        if not differences
-        else "Different or unavailable settings · " + ", ".join(differences)
-    )
-    rows: list[tuple[str, ...]] = []
-
-    def add(label: str, a: int | None, b: int | None):
-        change = (
-            f"{(b / a - 1) * 100:+.1f}%"
-            if not differences and a and b is not None
-            else "—"
-        )
-        rows.append((_text(label), _ms(a), _ms(b), change))
-
-    for field in ("wall_seconds", "solver_seconds"):
-        a, b = before.get(field), after.get(field)
-        add(
-            "Process elapsed" if field == "wall_seconds" else "Solver elapsed",
-            round(a * 1e9) if a is not None else None,
-            round(b * 1e9) if b is not None else None,
-        )
-    a_paths, _ = _paths(first)
-    b_paths, _ = _paths(second)
-    for path in sorted(a_paths.keys() | b_paths.keys()):
-        add(
-            " / ".join(path),
-            _interval_union(a_paths[path]) if path in a_paths else None,
-            _interval_union(b_paths[path]) if path in b_paths else None,
-        )
-    return (
-        '<section id="comparison"><h2>Run comparison</h2>'
-        f"<p>Selected run versus <code>{_text(label)}</code>. {_text(status)}.</p>"
-        + _table(
-            ("Elapsed time", "Selected", "Comparison", "Change vs. selected"), rows[:2]
-        )
-        + (
-            "<details><summary>Stage-by-stage comparison</summary>"
-            + _table(
-                ("Stage", "Selected", "Comparison", "Change vs. selected"), rows[2:]
-            )
-            + "</details>"
-            if len(rows) > 2
-            else ""
-        )
-        + "</section>"
+    name = f"{file}:{line}"
+    raw = files.get(file)
+    if raw is None or not 1 <= line <= len(raw.splitlines()):
+        return f"{_md(name)} · verified source unavailable"
+    if revision:
+        path = quote(file, safe="/")
+        return f"[{_md(name)}](https://github.com/FreGeh/flow5/blob/{revision}/{path}#L{line})"
+    return f"{_md(name)} · " + _asset(
+        run / "inputs/build-sources.tar.gz", output, "Verified source archive"
     )
 
 
-def _compare_outputs(run: Path, other: Path, before: dict, after: dict) -> str:
-    fields: dict[str, object] = {}
-    if before.get("mesh_hash") and before["mesh_hash"] == after.get("mesh_hash"):
-
-        def pressure(directory: Path) -> dict[tuple[str, str], float]:
-            path = directory / "results/panels.csv"
-            if not path.is_file():
-                return {}
-            with path.open(newline="") as stream:
-                return {
-                    (r["component"], r["panel"]): float(r["cp"])
-                    for r in csv.DictReader(stream)
-                }
-
-        a, b = pressure(run), pressure(other)
-        if a and a.keys() == b.keys():
-            fields["Maximum |exported Cp difference|"] = (
-                f"{max(abs(a[k] - b[k]) for k in a):.6g}"
-            )
-    for directory, label in ((run, "Selected"), (other, "Comparison")):
-        wing = directory / "results/wing.json"
-        if wing.is_file():
-            metrics = _json(wing)
-            fields[f"{label} wing CL / CDi"] = (
-                f"{metrics['cl']:.6g} / {metrics['cdi']:.6g}"
-            )
-        replay = directory / "results/system_replay.json"
-        if replay.is_file():
-            fields[f"{label} unit-x backward error"] = (
-                f"{_json(replay)['flow5_backward_error_inf']:.3g}"
-            )
-    return _facts(fields) if fields else ""
-
-
-def _numerics(run: Path, manifest: dict, output: Path) -> str:
-    summary = {}
-    sphere = run / "results/sphere.csv"
-    if sphere.is_file():
-        with sphere.open(newline="") as stream:
-            rows = list(csv.DictReader(stream))
-        if rows:
-            area = sum(float(r["area"]) for r in rows)
-            summary["Sphere area-weighted Cp RMS"] = (
-                f"{math.sqrt(sum(float(r['area']) * float(r['error']) ** 2 for r in rows) / area):.6g}"
-            )
-            summary["Sphere maximum |Cp error|"] = (
-                f"{max(abs(float(r['error'])) for r in rows):.6g}"
-            )
-    wing = run / "results/wing.json"
-    if wing.is_file():
-        summary.update(_json(wing))
-    replay = run / "results/system_replay.json"
-    kernel = run / "results/kernel_pairs.json"
-    artifacts = [
-        sphere,
-        wing,
-        replay,
-        kernel,
-        run / "results/panels.csv",
-        run / "raw/pressure.txt",
-        run / "raw/mesh.stl",
+def _workflow(data: Run) -> str:
+    groups = {
+        "Preparation": [
+            ("Prepare geometry and panels", PHASES["Setup"] + ("make_wake_panels",))
+        ],
+        "System assembly": [
+            ("Build the right-hand side", ("unit_rhs",)),
+            ("Assemble the influence matrix", ("influence_matrix",)),
+            ("Apply the wake contribution", ("wake_contribution",)),
+        ],
+        "Solution": [
+            ("Factor and solve the linear system", PHASES["Linear solve"]),
+            ("Compute pressure and loads", PHASES["Velocities and loads"]),
+        ],
+        "Output": [("Export results", PHASES["Export"])],
+    }
+    graph = [
+        "digraph workflow {",
+        'graph [rankdir=TB, bgcolor="transparent", ranksep=0.25, nodesep=0.16, fontname="Helvetica", fontsize=12, fontcolor="#455468", labeljust=l];',
+        'node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=12, color="#bac6ce", margin="0.18,0.10", width=3.8];',
+        'edge [color="#82909e", arrowsize=0.65];',
     ]
-    problems = manifest.get("comparison_unavailable") or manifest.get("error")
-    return (
-        '<section id="validation"><h2>Numerical validation</h2>'
-        + (
-            _facts(summary)
-            if summary
-            else f"<p>{_text(problems or 'No physics comparison was recorded.')}</p>"
+    # Use one common denominator including setup and export.
+    total = interval_union(list(data.scopes.values()))
+    previous = None
+    fallback = []
+    for group_index, (group, steps) in enumerate(groups.items()):
+        graph.append(
+            f'subgraph cluster_{group_index} {{ label="{group}"; style="rounded,filled"; fillcolor="#f5f7f9"; color="#d3dbe1"; margin=12;'
         )
-        + (
-            "<details><summary>Reference-system replay</summary>"
-            + _facts(_json(replay))
-            + "</details>"
-            if replay.is_file()
-            else ""
+        for title, stages in steps:
+            paths = [
+                path for stage in stages for path in data.paths if path[-1] == stage
+            ]
+            if not paths:
+                continue
+            rows = [row for path in paths for row in data.paths[path]]
+            ns = interval_union(rows)
+            share = ns / total if total else 0
+            fill = (
+                "#f4a261"
+                if share >= 0.25
+                else "#ffe1ae"
+                if share >= 0.05
+                else "#f9fcff"
+            )
+            timing = f"{_elapsed(ns)} · {share:.1%}"
+            node = f"n{len(fallback)}"
+            anchor = _anchor(paths[0])
+            label_html = f'<B>{title}</B><BR/><FONT POINT-SIZE="11">{timing}</FONT>'
+            graph.append(
+                f'{node} [label=<{label_html}>, fillcolor="{fill}", URL="#{anchor}", tooltip="{title}"];'
+            )
+            if previous:
+                graph.append(f"{previous} -> {node};")
+            previous = node
+            fallback.append(f"- [{title}](#{anchor}) · {timing}")
+            parents = {row["id"] for row in rows}
+            workers = [
+                row
+                for row in data.scopes.values()
+                if row["parent"] in parents
+                and row["lane"] != data.scopes[row["parent"]]["lane"]
+                and row["elapsed_ns"] > 0
+            ]
+            lanes = sorted({row["lane"] for row in workers})
+            if len(lanes) < 2:
+                continue
+            # Sweep half-open intervals to count distinct simultaneously active lanes.
+            active = {}
+            peak = 0
+            events = sorted(
+                (t, delta, row["lane"])
+                for row in workers
+                for t, delta in (
+                    (row["start_ns"], 1),
+                    (row["start_ns"] + row["elapsed_ns"], -1),
+                )
+            )
+            for _, delta, lane in events:
+                active[lane] = active.get(lane, 0) + delta
+                if not active[lane]:
+                    del active[lane]
+                peak = max(peak, len(active))
+            if peak < 2:
+                continue
+            # A compact row inside the stage shows measured worker activity.
+            cells = []
+            if len(lanes) <= 3:
+                for lane in lanes:
+                    elapsed = interval_union(
+                        [row for row in workers if row["lane"] == lane]
+                    )
+                    cells.append(
+                        f'<TD BGCOLOR="#e0edf3">Lane {lane}<BR/>{_elapsed(elapsed)}</TD>'
+                    )
+            else:
+                cells.append(f'<TD BGCOLOR="#e0edf3">{len(lanes)} recorded lanes</TD>')
+            panel = f'<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="3" CELLPADDING="4"><TR><TD COLSPAN="{len(cells)}">Peak parallel lanes · {peak}</TD></TR><TR>{"".join(cells)}</TR></TABLE>'
+            graph.append(
+                f'{node}_workers [shape=plain, width=0, fontsize=10, style="", label=<{panel}>];'
+            )
+            graph.append(
+                f"{node} -> {node}_workers [style=dotted, arrowhead=none, constraint=false];"
+            )
+            graph.append(f"{{ rank=same; {node}; {node}_workers; }}")
+            fallback[-1] += f" · peak parallel lanes {peak}"
+        graph.append("}")
+    if not fallback:
+        return "No workflow stages were recorded for this run."
+    legend = "Each step shows elapsed time and its share of the recorded workflow. Amber marks 5% or more, orange 25% or more. Parallel lane times overlap within their step."
+    if dot := shutil.which("dot"):
+        result = subprocess.run(
+            [dot, "-Tsvg"],
+            input="\n".join([*graph, "}"]),
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        + (
-            "<details><summary>Captured kernel branch counts</summary>"
-            + _facts(_json(kernel)["branch_counts"])
-            + "</details>"
-            if kernel.is_file()
-            else ""
-        )
-        + '<p class="links">'
-        + " ".join(
-            _link(path, output, path.name) for path in artifacts if path.is_file()
-        )
-        + "</p></section>"
+        if result.returncode == 0 and "<svg " in result.stdout:
+            svg = result.stdout[result.stdout.index("<svg ") :]
+            return (
+                legend
+                + '\n\n```{=html}\n<div class="overflow-auto">'
+                + svg
+                + "</div>\n```"
+            )
+    return legend + "\n\n" + "\n".join(fallback)
+
+
+def _details(data: Run, docs, output: Path) -> list[str]:
+    build = data.manifest.get("solver_build", {})
+    revision = (
+        build.get("revision")
+        if docs.identity.startswith("Verified Git revision ")
+        else None
     )
+    content = ["## Stage details"]
+    for path, group in data.paths.items():
+        name = path[-1]
+        content += [
+            f"### {_md(label(name))} {{#{_anchor(path)}}}",
+            _md(" / ".join(path)),
+        ]
+        counts = (
+            data.observed_pairs(group)
+            if name in {"influence_matrix", "matrix_block"}
+            else {}
+        )
+        if name in {"influence_matrix", "matrix_block"}:
+            content.append(f"**Recorded operator:** {_md(operator_label(counts))}")
+        workers = [
+            r
+            for r in group
+            if r["parent"] and data.scopes[r["parent"]]["lane"] != r["lane"]
+        ]
+        content.append(
+            _facts(
+                {
+                    "Calls": len(group),
+                    "Elapsed union": _elapsed(interval_union(group)),
+                    "Same-lane self sum": _elapsed(
+                        sum(r["self_lane_ns"] for r in group)
+                    ),
+                    "Worker duration sum": _elapsed(
+                        sum(r["elapsed_ns"] for r in workers)
+                    )
+                    if workers
+                    else "Unmeasured",
+                }
+            )
+        )
+        located = {
+            (r["file"], r["line"]) for r in group if r.get("file") and r.get("line")
+        }
+        selected = stage_documentation(data, path, docs)
+        if selected:
+            for role, doc in selected:
+                content += [
+                    f"**{_md(role)} · {_md(doc.title)}**",
+                    *(_md(p) for p in doc.paragraphs),
+                    *(_math(eq) for eq in doc.formulas),
+                    _source_link(
+                        data.folder, output, docs.files, doc.file, doc.line, revision
+                    ),
+                ]
+        else:
+            content.append(
+                "No execution-specific mathematical documentation for this recorded stage."
+            )
+        if located:
+            links = [
+                _source_link(data.folder, output, docs.files, file, line, revision)
+                for file, line in sorted(located)
+            ]
+            content.append("Instrumentation · " + " · ".join(links))
+        files = {
+            file
+            for row in group
+            for diagnostic in data.diagnostics.get(row["id"], [])
+            if (file := diagnostic.get("file")) and Path(file).name == file
+        }
+        if files:
+            content.append(
+                "Captured data · "
+                + " · ".join(
+                    _asset(data.folder / "raw" / file, output) for file in sorted(files)
+                )
+            )
+    return content if data.paths else []
+
+
+def _validation(data: Run, workspace: Path, output: Path) -> list[str]:
+    import matplotlib.pyplot as plt
+
+    from .plots import pressure_plot
+
+    content = ["## Numerical results"]
+    folder = data.folder / "results"
+    sphere = folder / "sphere.csv"
+    wing = folder / "wing.json"
+    if sphere.is_file():
+        frame = pd.read_csv(sphere)
+        rms = math.sqrt(float(np.average(frame["error"] ** 2, weights=frame["area"])))
+        content.append(
+            _facts(
+                {
+                    "Area-weighted sphere Cp RMS error": f"{rms:.6g}",
+                    "Maximum absolute Cp error": f"{frame['error'].abs().max():.6g}",
+                }
+            )
+        )
+        figure = pressure_plot(frame)
+        figure.savefig(workspace / "pressure.svg")
+        plt.close(figure)
+        content += [
+            '![Pressure coefficient against the analytical sphere reference](pressure.svg){fig-alt="Pressure coefficient against the analytical sphere reference"}',
+            _asset(sphere, output),
+        ]
+    elif wing.is_file():
+        content += [
+            _facts(read_json(wing)),
+            "This run records lift and induced drag at one operating point. Symmetry and refinement require a series of wing runs.",
+            _asset(wing, output),
+        ]
+    else:
+        content.append(
+            _md(
+                data.manifest.get("comparison_unavailable")
+                or "No physical comparison was recorded."
+            )
+        )
+
+    replay = folder / "system_replay.json"
+    if replay.is_file():
+        content += [
+            "### Captured unit-x solve",
+            _facts(read_json(replay)),
+            _asset(replay, output),
+        ]
+
+    kernel = folder / "kernel_pairs.json"
+    if kernel.is_file():
+        capture = read_json(kernel)
+        samples = capture["samples"]
+        branches = capture["branch_counts"]
+        content += [
+            "### Captured interactions",
+            f"{len(samples)} deterministic samples. Individual interactions have no duration measurement.",
+            _facts(branches),
+            _asset(kernel, output),
+        ]
+        sample = next(
+            (
+                pair
+                for pair in samples
+                if pair.get("name") == "doublet_potential" and not pair["self"]
+            ),
+            None,
+        )
+        if sample:
+            receiver = np.asarray(sample["receiver"])
+            emitter = np.asarray(sample["emitter"])
+            quadrature = np.asarray([point["point"] for point in sample["branches"]])
+            figure = plt.figure(figsize=(6, 4), layout="constrained")
+            axis = figure.add_subplot(projection="3d")
+            for triangle, name in ((receiver, "Receiver"), (emitter, "Emitter")):
+                axis.plot(*triangle[[0, 1, 2, 0]].T, label=name)
+            axis.scatter(*quadrature.T, label="Quadrature")
+            axis.set(xlabel="x (m)", ylabel="y (m)", zlabel="z (m)")
+            axis.legend()
+            figure.savefig(workspace / "pair.svg")
+            plt.close(figure)
+            content += [
+                f"#### Captured pair {sample['row']} → {sample['column']}",
+                '![Receiving and emitting triangles with recorded quadrature locations](pair.svg){fig-alt="Receiving and emitting triangles with recorded quadrature locations"}',
+                _table(
+                    ("Quadrature point", "Observed branch"),
+                    [
+                        (index, point["name"])
+                        for index, point in enumerate(sample["branches"])
+                    ],
+                ),
+                _table(
+                    ("Receiver basis", "Emitter 0", "Emitter 1", "Emitter 2"),
+                    [
+                        (index, *(f"{value:.8g}" for value in row))
+                        for index, row in enumerate(
+                            np.asarray(sample["values"]).reshape(3, 3)
+                        )
+                    ],
+                ),
+            ]
+    matrix = data.array("matrix_before_lu")
+    if matrix is not None:
+        figure, axis = plt.subplots(figsize=(7, 4), layout="constrained")
+        scale = np.max(np.abs(matrix))
+        image = axis.imshow(
+            matrix,
+            cmap="RdBu_r",
+            vmin=-scale,
+            vmax=scale,
+            interpolation="nearest",
+            aspect="auto",
+        )
+        axis.set(xlabel="Emitter coefficient index", ylabel="Receiver equation index")
+        figure.colorbar(image, ax=axis, label="Influence coefficient")
+        figure.savefig(workspace / "matrix.svg")
+        plt.close(figure)
+        content += [
+            '![Captured row-major influence matrix before LU](matrix.svg){fig-alt="Captured row-major influence matrix before LU"}'
+        ]
+    for file in ("results/panels.csv", "raw/pressure.txt", "raw/mesh.stl"):
+        if (data.folder / file).is_file():
+            content.append(_asset(data.folder / file, output))
+    return content
+
+
+def _compare(first: Run, other: Run) -> list[str]:
+    a, b = first.manifest, other.manifest
+    differences = comparison_controls(a, b)
+    content = [
+        "## Run comparison",
+        f"{_md(first.folder.name)} ({_md(first.backend)}) and {_md(other.folder.name)} ({_md(other.backend)}).",
+    ]
+    if differences:
+        content.append(
+            "Different or unavailable controls: " + _md(", ".join(differences)) + "."
+        )
+    else:
+        content.append("Recorded comparison controls match.")
+    rows = []
+    for metric, field in (("Process", "wall_seconds"), ("Solver", "solver_seconds")):
+        x, y = a.get(field), b.get(field)
+        change = (
+            f"{(y / x - 1):+.1%}" if not differences and x and y is not None else "—"
+        )
+        rows.append((metric, duration(x), duration(y), change))
+    content.append(
+        _table(("Timing boundary", "Selected", "Comparison", "Change"), rows)
+    )
+    first_phases, other_phases = first.phases(), other.phases()
+    content.append(
+        _table(
+            ("Measured phase", "Selected", "Comparison"),
+            [
+                (phase, _elapsed(ns), _elapsed(other_phases[phase]))
+                for phase, ns in first_phases.items()
+            ],
+        )
+    )
+    paths = sorted(first.paths.keys() | other.paths.keys())
+    if paths:
+        content += [
+            '::: {.callout-note collapse="true"}',
+            "### Stage-by-stage timing",
+            _table(
+                ("Call path", "Selected elapsed union", "Comparison elapsed union"),
+                [
+                    (
+                        " / ".join(path),
+                        _elapsed(interval_union(first.paths[path]))
+                        if path in first.paths
+                        else "Unmeasured",
+                        _elapsed(interval_union(other.paths[path]))
+                        if path in other.paths
+                        else "Unmeasured",
+                    )
+                    for path in paths
+                ],
+            ),
+            ":::",
+        ]
+    if a.get("mesh_hash") and a["mesh_hash"] == b.get("mesh_hash"):
+        files = [run.folder / "results/panels.csv" for run in (first, other)]
+        if all(path.is_file() for path in files):
+            frames = [
+                pd.read_csv(path).set_index(["component", "panel"]).sort_index()
+                for path in files
+            ]
+            base, candidate = frames
+            if base.index.is_unique and base.index.equals(candidate.index):
+                content.append(
+                    _facts(
+                        {
+                            "Maximum |exported Cp difference|": f"{(base['cp'] - candidate['cp']).abs().max():.6g}"
+                        }
+                    )
+                )
+        reference_matrix = first.array("matrix_before_lu")
+        rhs = first.array("unit_rhs_x")
+        candidate = other.array("unit_solution_x")
+        # A controlled backend comparison evaluates the candidate against the selected reference system.
+        if (
+            not differences
+            and first.backend == "reference"
+            and reference_matrix is not None
+            and rhs is not None
+            and candidate is not None
+        ):
+            from .reference import backward_error
+
+            values = {
+                "Candidate backward error against selected reference system": f"{backward_error(reference_matrix, rhs.ravel(), candidate.ravel()):.3g}"
+            }
+            candidate_matrix = other.array("matrix_before_lu")
+            if (
+                candidate_matrix is not None
+                and candidate_matrix.shape == reference_matrix.shape
+            ):
+                delta = np.linalg.norm(candidate_matrix - reference_matrix)
+                norm = np.linalg.norm(reference_matrix)
+                label = (
+                    "Relative matrix Frobenius difference"
+                    if norm
+                    else "Absolute matrix Frobenius difference"
+                )
+                values[label] = f"{delta / norm if norm else delta:.3g}"
+            content.append(_facts(values))
+    return content
 
 
 def write_report(
     run: Path, output: Path, compare: Path | None = None, depth: int = 1
 ) -> Path:
-    manifest = _json(run / "manifest.json")
-    profile = run / "raw/profile.jsonl"
-    rows = read_profile(profile) if profile.is_file() else []
+    if shutil.which("quarto") is None:
+        raise ValueError("Install Quarto to render HTML reports")
+    try:
+        from itables import options, to_html_datatable
+        from itables.javascript import generate_init_offline_itables_html
+    except ImportError as error:
+        raise ValueError(
+            "Install the reporting group with uv sync --group reporting"
+        ) from error
+
+    data = Run.load(run)
     output = output.resolve()
     if output.suffix.lower() not in {".html", ".htm"}:
         raise ValueError("Report output must be an HTML filename")
-    docs = documentation(run, manifest)
-    links = SourceLinks(docs)
-    details, buckets = _details(rows, links, run, output, depth)
-    raw_scopes = [r for r in rows if r["kind"] == "scope"]
-    diagram = []
-    for label, stages in PHASES:
-        measured = [r for r in raw_scopes if r.get("stage_id", r["name"]) in stages]
-        primary = next((path for path in buckets if path[-1] in stages), ())
-        href = "#" + _id("scope-", "/".join(primary)) if primary else "#stages"
-        cls = "measured" if measured else "unmeasured"
-        elapsed = _ms(_interval_union(measured) if measured else None)
-        diagram.append(
-            f'<li class="{cls}"><a href="{href}"><span>{_text(label)}</span><strong>{elapsed}</strong></a></li>'
-        )
-    trace_links = ""
-    if rows:
+    docs = documentation(run, data.manifest)
+    setup = data.manifest.get("spec", {})
+    if data.scopes:
         trace = export_trace(run, output.with_suffix(".perfetto.json"))
-        trace_links = (
-            _link(trace, output, "Download Perfetto trace")
-            + ' <a href="https://ui.perfetto.dev/" target="_blank" rel="noopener">Open Perfetto</a>'
+        assets = [
+            _asset(trace, output, "Perfetto trace"),
+            _asset(run / "raw/profile.jsonl", output, "Original JSONL"),
+        ]
+    else:
+        assets = ["No structured trace was recorded."]
+    with TemporaryDirectory(prefix="flow5-quarto-") as directory:
+        workspace = Path(directory)
+        content = [
+            (
+                f'---\ntitle: "flow5 simulation report"\nformat:\n  html:\n    theme: cosmo\n    toc: {"true" if depth > 1 else "false"}\n'
+                f"    toc-depth: {max(1, min(3, depth + 1))}\n    embed-resources: true\n    html-math-method: mathml\n    page-layout: full\n---"
+            ),
+            (
+                f"**{_md(data.manifest.get('benchmark', 'flow5'))} · {_md(data.method or 'method unavailable')} · {_md(data.backend)}**  "
+                f"\n{_md(run.name)} · {_md(data.manifest.get('status', 'unknown'))}"
+            ),
+            (
+                f"**{_md(data.manifest.get('actual_triangles', setup.get('panels', 'Unmeasured')))} panels** · "
+                f"**{duration(data.manifest.get('solver_seconds'))}** solver elapsed · "
+                f"**{duration(data.manifest.get('wall_seconds'))}** process elapsed"
+            ),
+        ]
+        links = ["[Timings](#performance)", "[Numerical results](#numerical-results)"]
+        if compare:
+            links.append("[Backend comparison](#run-comparison)")
+        if data.scopes:
+            links.append(assets[0])
+        content += [
+            " · ".join(links),
+            "## Calculation workflow",
+            _workflow(data),
+        ]
+        content.append("## Performance")
+        metrics = run / "results/metrics.json"
+        if metrics.is_file():
+            observed = read_json(metrics)
+            order = observed.get("matrix_size")
+            memory = observed.get("influence_matrix_memory_mib")
+            if order is not None and memory is not None:
+                content.append(
+                    f"Matrix order {order:,} · {memory:.3g} MiB influence matrix storage"
+                )
+        if data.scopes:
+            import matplotlib.pyplot as plt
+
+            from .plots import runtime_plot
+
+            phases = [
+                {"name": phase, "seconds": ns / 1e9 if ns is not None else None}
+                for phase, ns in data.phases().items()
+            ]
+            figure = runtime_plot(phases, "Measured workflow phases")
+            figure.set_size_inches(7.4, 2.8)
+            figure.savefig(workspace / "phases.svg")
+            plt.close(figure)
+            content += [
+                "Elapsed union counts overlap once within a stage. Same-lane self and worker sums are accumulated durations. Use Perfetto for the concurrent timeline.",
+            ]
+            frame = data.stage_table().round(6)
+            frame["Stage"] = [
+                f'<a href="#{_anchor(path)}">{escape(label(path[-1]))}</a>'
+                for path in data.paths
+            ]
+            frame["Call path"] = frame.pop("Call path")
+            for name in ("Call path", "Operator"):
+                frame[name] = frame[name].map(escape)
+            frame = frame.sort_values(
+                "Elapsed union (ms)", ascending=False
+            ).reset_index(drop=True)
+            table = to_html_datatable(
+                frame,
+                connected=False,
+                allow_html=True,
+                showIndex=False,
+                scrollX=True,
+                pageLength=10,
+                display_logo_when_loading=False,
+            )
+            initializer = generate_init_offline_itables_html(options.dt_bundle)
+            content.append("```{=html}\n" + initializer + "\n" + table + "\n```")
+            content += [
+                "### Workflow phases",
+                '![Elapsed union within each measured phase; unmeasured phases are labelled](phases.svg){fig-alt="Elapsed union within each measured phase; unmeasured phases are labelled"}',
+            ]
+        else:
+            content += [
+                "No structured trace was recorded. Individual phase durations are unmeasured.",
+            ]
+        content += _validation(data, workspace, output)
+        if compare:
+            content += _compare(data, Run.load(compare))
+        content += _details(data, docs, output)
+        content += [
+            "## Provenance",
+            _md(docs.identity),
+            _md(docs.notice),
+            " · ".join(assets[1:] if data.scopes else assets),
+            _facts(setup),
+            _facts(data.manifest.get("numerical_settings", {})),
+            _asset(run / "manifest.json", output, "Run manifest"),
+        ]
+        qmd = workspace / "report.qmd"
+        qmd.write_text("\n\n".join(content) + "\n", encoding="utf-8")
+        result = subprocess.run(
+            ["quarto", "render", str(qmd)],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-    counts = interaction_counts(rows)
-    counters = (
-        _facts(counts)
-        if counts
-        else '<p class="muted">Interaction counts were not collected.</p>'
-    )
-    setup = manifest.get("spec", {})
-    badge = " · ".join(
-        str(x)
-        for x in (
-            manifest.get("benchmark", "flow5"),
-            setup.get("method", "unknown"),
-            manifest.get("potential_backend", "reference"),
-            manifest.get("status", "unknown"),
-        )
-    )
-    metrics = {
-        "Panels": manifest.get("actual_triangles", setup.get("panels", "unreported")),
-        "Process elapsed": duration(manifest.get("wall_seconds")),
-        "Solver elapsed": duration(manifest.get("solver_seconds")),
-        "Pressure export": duration(manifest.get("pressure_export_seconds")),
-        "STL export": duration(manifest.get("mesh_export_seconds")),
-    }
-    cards = "".join(
-        f"<div><dt>{_text(label)}</dt><dd>{_text(value)}</dd></div>"
-        for label, value in metrics.items()
-    )
-    controls = (
-        '<div class="controls"><button type="button" id="expand-stages">Expand stages</button>'
-        '<button type="button" id="collapse-stages">Collapse stages</button></div>'
-        if details
-        else ""
-    )
-    comparison = ""
-    if compare:
-        other = compare / "raw/profile.jsonl"
-        other_manifest = _json(compare / "manifest.json")
-        comparison = (
-            _comparison(
-                manifest,
-                other_manifest,
-                rows,
-                read_profile(other) if other.is_file() else [],
-                compare.name,
-            ).removesuffix("</section>")
-            + _compare_outputs(run, compare, manifest, other_manifest)
-            + "</section>"
-        )
-    documented = set(docs.stages) - {chain[-1] for chain in buckets}
-    concepts = "".join(
-        f'<details id="{_id("concept-", stage)}"><summary>{_text(_label(stage))}</summary>'
-        f'<div class="detail-body">{_math_docs(stage, links)}</div></details>'
-        for stage in sorted(documented)
-    )
-    notice = f'<p class="notice">{_text(docs.notice)}</p>' if docs.notice else ""
-    sources = "".join(links.snippets.values())
-    css = (ROOT / "research/report.css").read_text()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        f"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>flow5 · {_text(run.name)}</title><style>{css}</style>
-<body><main>
-<header><p class="brand">flow5 research</p><h1>Simulation report</h1>
-<p class="subtitle">{_text(badge)} · {_text(run.name)}</p><p class="links">{trace_links}</p></header>
-<nav aria-label="Report sections"><a href="#workflow">Workflow</a><a href="#stages">Stages</a>
-<a href="#validation">Validation</a>{'<a href="#comparison">Comparison</a>' if compare else ""}
-<a href="#provenance">Provenance</a></nav>
-<section id="workflow"><h2>Solver workflow</h2>
-<dl class="metrics">{cards}</dl>
-<ol class="flow">{"".join(diagram)}</ol>
-<p class="muted">Phase durations are unions of measured intervals. Worker intervals can overlap.
-Exclusive and accumulated worker durations are elapsed measurements. Hardware counters are unavailable in this report.</p>
-</section>
-<section id="stages"><h2>Measured stages</h2>{controls}
-{details or "<p>This run has no structured trace. Overall solver and export durations are shown when recorded.</p>"}
-{("<h3>Documented stages without measurements</h3>" + concepts) if concepts else ""}
-<details><summary>Interaction counts across measured scopes</summary>{counters}</details>
-</section>
-{_numerics(run, manifest, output)}{comparison}
-<section id="provenance"><h2>Provenance and source</h2><p>{_text(docs.identity)}</p>{notice}
-<details><summary>Operating point and effective settings</summary>{_facts(setup)}
-{_facts(manifest.get("numerical_settings", {}))}{_facts(manifest.get("instrumentation", {}))}</details>
-<p class="links">{_link(run / "manifest.json", output, "Run manifest")}
-{_link(profile, output, "Original JSONL") if rows else ""}</p>
-<details id="source-snippets"><summary>Verified source excerpts</summary>{sources or "<p>No verified source excerpts for this run.</p>"}</details>
-</section></main>
-<script>
-function expandAnchor() {{
-  const target = document.getElementById(location.hash.slice(1));
-  if (!target) return;
-  for (let node = target; node; node = node.parentElement)
-    if (node.tagName === "DETAILS") node.open = true;
-  target.scrollIntoView();
-}}
-for (const [id, open] of [["expand-stages", true], ["collapse-stages", false]]) {{
-  document.getElementById(id)?.addEventListener("click", () => {{
-    document.querySelectorAll("details.stage").forEach(stage => stage.open = open);
-  }});
-}}
-addEventListener("hashchange", expandAnchor);
-expandAnchor();
-</script></body></html>""",
-        encoding="utf-8",
-    )
+        html = workspace / "report.html"
+        if result.returncode or not html.is_file():
+            raise ValueError(
+                f"Quarto could not render the report: {result.stderr.strip()}"
+            )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(html, output)
     return output

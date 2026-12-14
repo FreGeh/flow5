@@ -165,8 +165,10 @@ Completed work:
 - [x] Added independent controls for stage IDs, emitted depth, interaction counts, array summaries and bounded captures. The trace writer reports write failures and the reader rejects incomplete version 2 recordings.
 - [x] Added Chrome Trace Event export and verified Perfetto imports the elapsed slices and worker dispatch links on separate tracks.
 - [x] Implemented overview flow, expandable call and worker timing, recorded counters and diagnostic artifacts, numerical validation, and side-by-side run comparison. Overlapping workers use elapsed interval unions in the overview and separate summed durations in detail. Hardware counters are unavailable on the verification host.
-- [x] Verified the Doxygen stage alias and sourced formulas from the archived solver files. The offline report embeds the rendered formulas and source excerpts. Missing or unverifiable source documentation is labeled explicitly.
+- [x] Verified the Doxygen stage alias and sourced formulas from the archived solver files. The offline report renders archived formulas as MathML and links to verified source. Missing or unverifiable source documentation is labeled explicitly.
 - [x] Tested sphere, wing, P2 captures, P3 comparisons, clean baselines and historical profiles. [Report commands](research/README.md#offline-solver-reports-and-perfetto) · [Verification measurements](research/docs/measurements.md#p4-report-verification)
+
+The reporting follow-up compared working Quarto and Panel prototypes on the published wing and captured sphere. The report opens on a clickable vertical Graphviz workflow, with Quarto sections for timings, validation, and stage details. Recorded velocity and potential counts ground the assembly documentation. [Reporting evaluation](research/docs/reporting-evaluation.md)
 
 ## P5. Implement the first Q.ANT research experiment
 

@@ -135,24 +135,23 @@ The manifest records the effective panel and polar settings, assembly worker cou
 
 ## Offline solver reports and Perfetto
 
-[View an example wing report and preview](examples/wing-report/README.md).
+The [historical wing example](examples/wing-report/README.md) includes a rendered report, workflow preview, and recorded run data. Generate a report from that fixture or from a new run.
 
-From `research/`, pass a run ID from `bench runs` or the run directory returned by `bench run`.
+Install Quarto and the optional reporting group. Graphviz (`dot`) renders the clickable vertical workflow. A linked list is used when Graphviz is unavailable. Doxygen provides archived source descriptions and equations when installed. The solver and the Perfetto exporter work independently of the reporting group.
 
 ```bash
-ref=$(uv run bench run sphere --panels 80 --threads 2 --blas-threads 1 \
-  --instrument trace --capture kernel_reference)
-alt=$(uv run bench run sphere --panels 80 --threads 2 --blas-threads 1 \
-  --instrument trace --capture kernel_reference --potential-backend cpu-batched)
-uv run bench report "$ref" --compare "$alt"
-uv run bench trace "$ref"
+cd research
+uv sync --group analysis --group reporting
+uv run --group reporting bench report examples/wing-report
+uv run --group reporting bench report RUN_ID --compare OTHER_RUN_ID
+uv run bench trace RUN_ID
 ```
 
-Open the returned `report.html` in a browser. The workflow shows the major phases. Click a phase to open its timing details, call sites, math and diagnostic artifacts. The validation section includes sphere pressure errors or wing coefficients and includes the kernel replay summary when captured. A comparison shows both measurements and displays relative timing changes when the recorded comparison settings match. `--depth` sets how many stage levels start open.
+Open the returned HTML file locally. Start with the top-to-bottom workflow and click a step to reach its recorded operator, mathematical context, and source links. Open Timings for the searchable performance table, or Numerical results for validation. The phase chart shows elapsed interval unions. The table labels the separate accumulated worker durations. The numerical section includes sphere pressure errors or single-run wing coefficients, and plots a bounded matrix and an actual captured interaction when available. Use `--depth 2` or higher to show a table of contents.
 
-For the concurrent timeline, open the adjacent `report.perfetto.json` in Perfetto UI with **Open trace file**. `bench trace` exports the same Chrome trace format independently. The source JSONL remains the canonical profile. The Perfetto worker lanes represent logical solver threads. Event duration is elapsed time, and worker duration can overlap. [Perfetto import formats](https://perfetto.dev/docs/getting-started/other-formats)
+The report uses Quarto's standard Cosmo layout, offline itables resources and native MathML from the Doxygen equations. Historical source comes from the verified Git revision or the hashed snapshot. Documentation for a candidate implementation appears with its evidence role, and stages without pair evidence label the operator unknown. Source and timing availability are explicit. The HTML has embedded visual assets. Keep it alongside the run directory to preserve the raw artifact and trace links.
 
-The report runs Doxygen on source from the verified Git revision or the run's hashed source snapshot. Formula markup is extracted from Doxygen XML and rendered into inline SVG using the existing Matplotlib dependency. The report opens offline. If Doxygen is unavailable or the source cannot be verified, timing and validation still render and the report labels the missing documentation. Earlier profiles retain their timeline while source call sites depend on the metadata captured in that run. Clean runs show recorded process, solver and export durations, and missing phase durations are marked unmeasured.
+Open the adjacent `.perfetto.json` in Perfetto UI with **Open trace file** for the concurrent timeline. The source JSONL remains the canonical profile. The Perfetto worker lanes represent logical solver threads. [Perfetto import formats](https://perfetto.dev/docs/getting-started/other-formats) · [Framework evaluation](docs/reporting-evaluation.md)
 
 ### Choose what to record
 
