@@ -12,7 +12,7 @@
 
 namespace flow5_research {
 
-PlaneXfl *build_rectangular_wing(int target_triangles)
+PlaneXfl *build_rectangular_wing(int target_triangles, double span, double chord, bool thin_surfaces)
 {
     auto foil = std::make_unique<Foil>();
     if (!Objects2d::makeNacaFoil(foil.get(), 12, 200))
@@ -30,19 +30,19 @@ PlaneXfl *build_rectangular_wing(int target_triangles)
 
     // Two triangles per cell, two half-spans, and twice as many spanwise cells
     // per half-span as chordwise cells. Use the same distribution at each level.
-    const int nx = std::max(2, static_cast<int>(std::lround(std::sqrt(target_triangles / 8.0))));
+    const int nx = std::max(2, static_cast<int>(std::lround(std::sqrt(target_triangles / (thin_surfaces ? 8.0 : 16.0)))));
     for (int i = 0; i < wing->nSections(); ++i) {
         auto &section = wing->section(i);
         section.setLeftFoilName(foil_name);
         section.setRightFoilName(foil_name);
-        section.setChord(1.0);
+        section.setChord(chord);
         section.setXOffset(0.0);
         section.setNX(nx);
         section.setNY(2 * nx);
         section.setXDistType(xfl::TANH);
         section.setYDistType(xfl::TANH);
     }
-    wing->tipSection().setYPosition(3.0);
+    wing->tipSection().setYPosition(span / 2.0);
 
     Objects3d::insertPlane(plane.get());
     return plane.release();

@@ -8,7 +8,7 @@ from typing import Annotated
 
 import typer
 
-from .config import PotentialBackend, load_config
+from .config import PotentialBackend, Surface, load_config
 from .experiment import (
     DEFAULT_BASELINE_CONFIG,
     DEFAULT_PROFILE_CONFIG,
@@ -84,7 +84,12 @@ def run(
     mesh_policy: MeshPolicyOption | None = None,
     method: PanelMethod = PanelMethod.linear,
     speed: float = 20,
-    alpha: float = 0,
+    alpha: Annotated[
+        float | None,
+        typer.Option(
+            help="Angle of attack in degrees. Defaults to 5 for wing and 0 for sphere."
+        ),
+    ] = None,
     threads: int = 1,
     config: Annotated[
         Path,
@@ -104,6 +109,12 @@ def run(
     solver_log: bool = False,
     blas_threads: int | None = None,
     potential_backend: PotentialBackend = "reference",
+    surface: Annotated[
+        Surface, typer.Option(help="Thick Dirichlet panels or thin wing panels.")
+    ] = "thick",
+    span: Annotated[float | None, typer.Option(help="Wing span in metres.")] = None,
+    chord: Annotated[float | None, typer.Option(help="Wing chord in metres.")] = None,
+    wake_streamwise_panels: Annotated[int | None, typer.Option(min=1)] = None,
     profile_counters: Annotated[
         bool | None, typer.Option("--profile-counters/--no-profile-counters")
     ] = None,
@@ -147,6 +158,10 @@ def run(
             alpha=alpha,
             threads=threads,
             potential_backend=potential_backend,
+            surface=surface,
+            span=span,
+            chord=chord,
+            wake_streamwise_panels=wake_streamwise_panels,
         )
         directory = run_with_display(
             run_case,
@@ -200,6 +215,12 @@ def sweep(
     solver_log: bool = False,
     blas_threads: int | None = None,
     potential_backend: PotentialBackend = "reference",
+    surface: Annotated[
+        Surface, typer.Option(help="Thick Dirichlet panels or thin wing panels.")
+    ] = "thick",
+    span: Annotated[float | None, typer.Option(help="Wing span in metres.")] = None,
+    chord: Annotated[float | None, typer.Option(help="Wing chord in metres.")] = None,
+    wake_streamwise_panels: Annotated[int | None, typer.Option(min=1)] = None,
 ):
     """Run a Cartesian product of benchmark cases sequentially."""
     from .cli_display import show_cases
@@ -232,6 +253,10 @@ def sweep(
             alphas=alpha,
             threads=threads,
             potential_backend=potential_backend,
+            surface=surface,
+            span=span,
+            chord=chord,
+            wake_streamwise_panels=wake_streamwise_panels,
         )
     except (OSError, ValueError) as error:
         typer.echo(str(error), err=True)

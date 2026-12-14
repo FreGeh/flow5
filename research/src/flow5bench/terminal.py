@@ -167,7 +167,15 @@ def render_summary(directory: Path, *, include_timings: bool = True) -> str:
         lines.append(f"Solver wall time   {duration(data.get('solver_seconds'))}")
     geometry = data.get("geometry", {})
     if geometry.get("kind") == "wing":
-        lines.append("Geometry           rectangular wing · span 6 m · chord 1 m")
+        surface = data.get("surface") or (
+            "thin"
+            if data.get("numerical_settings", {}).get("thin_surfaces")
+            else "thick"
+        )
+        lines.append(
+            f"Geometry           {surface} NACA 0012 wing · "
+            f"span {geometry.get('span', 6):g} m · chord {geometry.get('chord', 1):g} m"
+        )
     elif geometry:
         mesh_policy = data.get("mesh_policy", {})
         sizing = mesh_policy.get("sizing_mode", "exact")

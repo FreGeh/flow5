@@ -47,6 +47,8 @@ def test_wing_cli_and_convergence(tmp_path: Path):
         [
             "sweep",
             "wing",
+            "--surface",
+            "thin",
             "--config",
             str(cfg),
             "--method",
@@ -90,3 +92,56 @@ def test_wing_cli_and_convergence(tmp_path: Path):
         lift.append(positive["cl"])
     assert abs(lift[2] - lift[1]) < abs(lift[1] - lift[0])
     assert lift[2] == pytest.approx(lift[1], rel=0.02)
+
+
+@pytest.mark.skipif(
+    os.environ.get("FLOW5_PROFILE_TEST") != "1", reason="requires the profile driver"
+)
+def test_thick_wing_default_and_potential_backend(tmp_path: Path):
+    import pandas as pd
+
+    from flow5bench.experiment import (
+        Benchmark,
+        PanelMethod,
+        SphereSource,
+        resolve_case_spec,
+    )
+    from flow5bench.profile import interaction_counts, read_profile
+
+    cfg = replace(load_config(Path("bench.toml")), runs=tmp_path)
+    runs = []
+    for backend in ("reference", "cpu-batched"):
+        spec = resolve_case_spec(
+            cfg,
+            benchmark=Benchmark.wing,
+            count=288,
+            source=SphereSource.auto,
+            radius=1,
+            center=(0, 0, 0),
+            mesh_policy=None,
+            method=PanelMethod.linear,
+            speed=20,
+            alpha=None,
+            threads=2,
+            potential_backend=backend,
+        )
+        run = run_case(cfg, spec, instrument="statistics", blas_threads=1)
+        manifest = json.loads((run / "manifest.json").read_text())
+        wing = json.loads((run / "results/wing.json").read_text())
+        settings = manifest["numerical_settings"]
+        assert manifest["spec"]["alpha"] == 5
+        assert settings["boundary_condition"] == "dirichlet"
+        assert settings["precision"] == "double"
+        assert settings["thin_surfaces"] is False
+        assert 0 < manifest["pressure_panels"] < manifest["actual_triangles"]
+        assert wing["aspect_ratio"] == pytest.approx(6)
+        assert 0.3 < wing["cl"] < 0.5
+        assert 0 < wing["cdi"] < 0.03
+        rows = read_profile(run / "raw/profile.jsonl")
+        counts = interaction_counts(rows)
+        assert counts["potential_pairs"] == manifest["actual_triangles"] ** 2
+        assert counts["velocity_pairs"] == 0
+        assert any(row.get("stage_id") == "wake_block" for row in rows)
+        runs.append((wing, pd.read_csv(run / "results/panels.csv")))
+    assert runs[0][0] == pytest.approx(runs[1][0], rel=1e-10, abs=1e-12)
+    pd.testing.assert_frame_equal(runs[0][1], runs[1][1], rtol=1e-10, atol=1e-12)

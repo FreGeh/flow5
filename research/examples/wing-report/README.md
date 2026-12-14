@@ -2,7 +2,7 @@
 
 ![Preview of the flow5 wing report](preview.png)
 
-This report comes from an actual 128-panel TriLinear rectangular-wing run at 5° angle of attack and 20 m/s. Flow5 used two assembly workers and one OpenBLAS thread. The recorded solver revision is `9200b504dc2c6c8e2c63322906f0ba3840489c7d`.
+This report comes from an actual 128-panel thin TriLinear rectangular-wing run at 5° angle of attack and 20 m/s. Flow5 used two assembly workers and one OpenBLAS thread. The recorded solver revision is `9200b504dc2c6c8e2c63322906f0ba3840489c7d`.
 
 The example includes the [Model Explorer graph](report.graph.html), its [graph data](report.graph.json), and [timing overlay](report.graph.timing.json). From `research/`, install and copy the pinned upstream viewer once:
 

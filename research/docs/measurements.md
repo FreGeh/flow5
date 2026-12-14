@@ -182,3 +182,23 @@ FLOW5_PROFILE_TEST=1 FLOW5_INTEGRATION=1 uv run pytest
 ```
 
 The overhead script saves run IDs and individual wall times in an ignored result CSV. The source walk and native log in [workflow.md](workflow.md) describe what the timings cover. GDB confirmed the TriLinear matrix worker call chain in an 80-panel sphere run. Linux perf events were still denied by the host. No hardware counters are reported.
+
+## Thick reference benchmarks
+
+These runs used the reference FP64 Dirichlet formulation, native integration settings, statistics instrumentation, and one OpenBLAS thread. The sphere study used the supplied unit-sphere fixtures. The measured pressure error is the area-weighted RMS difference from the analytical pressure coefficient.
+
+| Sphere triangles | TriLinear Cp RMS | TriUniform Cp RMS |
+|---:|---:|---:|
+| 80 | 0.066384 | 0.046405 |
+| 320 | 0.016782 | 0.015357 |
+| 1,280 | 0.006071 | 0.005394 |
+
+The TriLinear wing study used span 6 m, chord 1 m, and the native flat wake with five streamwise quadrilateral panels per wake column. Refinement reduced the change in lift at 5°. Reversing incidence reversed the lift, with a residual asymmetry of about 0.002 in the sum of the two lift coefficients. Zero-incidence lift was about 0.001 over these meshes.
+
+| Wing triangles including tips | CL at −5° | CL at 0° | CL at 5° | CDi at 5° |
+|---:|---:|---:|---:|---:|
+| 152 | −0.412210 | 0.000964 | 0.414127 | 0.008374 |
+| 268 | −0.400389 | 0.001033 | 0.402443 | 0.008098 |
+| 596 | −0.393229 | 0.001039 | 0.395293 | 0.008015 |
+
+The 268-triangle reference wing exported 256 skin pressure rows. Matrix statistics recorded 71,824 body potential pairs and attributed separate worker scopes to wake assembly. The batched body-potential backend reproduced the reference lift and drag to floating-point roundoff. A custom 4 m × 0.75 m wing ran with ten streamwise wake panels and produced a bounded body-interaction capture. The wing measurements establish mesh, symmetry, refinement, and backend checks for the inviscid model. The sphere supplies the analytical validation.

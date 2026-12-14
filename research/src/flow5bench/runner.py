@@ -129,13 +129,11 @@ def run_case(
         )
 
     if capture == "kernel_pairs" and (
-        case.geometry.kind != "sphere"
+        case.analysis.surface != "thick"
         or case.analysis.method != "linear"
         or case.mesh.target_triangles > 5120
     ):
-        raise ValueError(
-            "Kernel pairs require a TriLinear sphere of at most 5120 panels"
-        )
+        raise ValueError("Kernel pairs require thick TriLinear panels, limited to 5120")
 
     mesh: Mesh | None = None
     if case.geometry.kind == "sphere" and case.geometry.source == "fixture":
@@ -146,9 +144,15 @@ def run_case(
         mesh = config.meshes[case.mesh.target_triangles]
         family = mesh.family
         center = tuple(mesh.center)
+    elif case.geometry.kind == "wing":
+        geometry = case.geometry
+        family = f"wing-structured-{case.analysis.surface}-{geometry.span:g}x{geometry.chord:g}"
+        if case.analysis.wake_streamwise_panels is not None:
+            family += f"-wake{case.analysis.wake_streamwise_panels}"
+        center = None
     else:
-        family = f"{case.geometry.kind}-{case.mesh.policy}"
-        center = case.geometry.center if case.geometry.kind == "sphere" else None
+        family = f"sphere-{case.mesh.policy}"
+        center = case.geometry.center
 
     started = datetime.now(UTC)
     directory = config.runs / f"{started:%Y%m%dT%H%M%SZ}-{uuid4().hex[:12]}"
@@ -166,6 +170,8 @@ def run_case(
         "requested_triangles": case.mesh.target_triangles,
         "family": family,
         "precision": "double",
+        "surface": case.analysis.surface,
+        "requested_wake_streamwise_panels": case.analysis.wake_streamwise_panels,
         "requested_blas_threads": blas_threads,
         "potential_backend": case.analysis.potential_backend,
         "instrumentation": {
@@ -252,6 +258,15 @@ def run_case(
                             ",".join(map(str, case.geometry.center)),
                         ]
                     )
+                else:
+                    command.extend(
+                        [
+                            "--span",
+                            str(case.geometry.span),
+                            "--chord",
+                            str(case.geometry.chord),
+                        ]
+                    )
                 sources = [driver]
             command.extend(
                 [
@@ -268,6 +283,15 @@ def run_case(
                 ]
             )
             command.extend(["--potential-backend", case.analysis.potential_backend])
+            if case.analysis.surface == "thin":
+                command.append("--thin")
+            if case.analysis.wake_streamwise_panels is not None:
+                command.extend(
+                    [
+                        "--wake-streamwise-panels",
+                        str(case.analysis.wake_streamwise_panels),
+                    ]
+                )
             if blas_threads is not None:
                 command.extend(["--blas-threads", str(blas_threads)])
             if quiet_solver:
@@ -298,6 +322,8 @@ def run_case(
             {
                 **case.to_legacy_spec_dict(),
                 "potential_backend": case.analysis.potential_backend,
+                "surface": case.analysis.surface,
+                "wake_streamwise_panels": case.analysis.wake_streamwise_panels,
                 "geometry": asdict(case.geometry),
                 "mesh_policy": asdict(case.mesh),
             },
@@ -466,6 +492,22 @@ def run_case(
                     f"OpenBLAS applied thread limit {numerical['lu_thread_limit']}, "
                     f"requested {blas_threads}"
                 )
+            if (
+                numerical["boundary_condition"] != "dirichlet"
+                or numerical["precision"] != "double"
+                or numerical["thin_surfaces"] != (case.analysis.surface == "thin")
+            ):
+                raise ValueError(
+                    "Driver used a different boundary condition, precision or surface formulation"
+                )
+            if (
+                case.analysis.wake_streamwise_panels is not None
+                and numerical.get("wake_streamwise_panels")
+                != case.analysis.wake_streamwise_panels
+            ):
+                raise ValueError(
+                    "Driver used a different streamwise wake discretization"
+                )
             manifest["precision"] = numerical["precision"]
         if "mesh_hash" in driver_summary:
             manifest["mesh_hash"] = driver_summary["mesh_hash"]
@@ -536,10 +578,14 @@ def run_case(
         else:
             raise ValueError("Operating-point header missing from pressure export")
         panels = read_panel_cp(export)
-        if len(panels) != actual_triangles:
+        expected_pressure = actual_triangles
+        if case.geometry.kind == "wing" and case.analysis.surface == "thick":
+            expected_pressure = driver_summary.get("pressure_panels")
+        if not isinstance(expected_pressure, int) or len(panels) != expected_pressure:
             raise ValueError(
-                f"Expected {actual_triangles} pressure rows, got {len(panels)}"
+                f"Expected {expected_pressure} pressure rows, got {len(panels)}"
             )
+        manifest["pressure_panels"] = expected_pressure
         panels.to_csv(results / "panels.csv", index=False)
 
         if driver_mode:
@@ -569,6 +615,8 @@ def run_case(
                             surface,
                             actual_triangles,
                             driver_summary.get("aerodynamics"),
+                            geometry=case.geometry,
+                            thick=case.analysis.surface == "thick",
                         ),
                     )
                 manifest["mesh"] = str(stl.relative_to(directory))

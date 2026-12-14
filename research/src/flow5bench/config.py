@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+Surface = Literal["thick", "thin"]
 Method = Literal["linear", "uniform"]
 PotentialBackend = Literal["reference", "cpu-batched"]
 Source = Literal["fixture", "generated"]
@@ -48,10 +49,16 @@ class SphereGeometry:
 
 @dataclass(frozen=True)
 class WingGeometry:
-    """Fixed rectangular thin wing with a symmetric NACA 0012 section."""
+    """Rectangular wing with a symmetric NACA 0012 section."""
 
     kind: Literal["wing"] = "wing"
     source: Literal["generated"] = "generated"
+    span: float = 6.0
+    chord: float = 1.0
+
+    def __post_init__(self):
+        if not all(math.isfinite(x) and x > 0 for x in (self.span, self.chord)):
+            raise ValueError("Wing span and chord must be positive and finite")
 
 
 @dataclass(frozen=True)
@@ -91,8 +98,14 @@ class AnalysisConfig:
     alpha: float = 0.0
     threads: int = 1
     potential_backend: PotentialBackend = "reference"
+    surface: Surface = "thick"
+    wake_streamwise_panels: int | None = None
 
     def __post_init__(self):
+        if self.surface not in {"thick", "thin"}:
+            raise ValueError("Unknown surface formulation")
+        if self.wake_streamwise_panels is not None and self.wake_streamwise_panels < 1:
+            raise ValueError("Wake panel count must be positive")
         if self.potential_backend not in {"reference", "cpu-batched"}:
             raise ValueError(
                 f"Unknown doublet potential backend: {self.potential_backend}"
@@ -117,9 +130,14 @@ class CaseSpec:
 
     def __post_init__(self):
         if self.analysis.potential_backend == "cpu-batched" and (
-            self.geometry.kind != "sphere" or self.analysis.method != "linear"
+            self.analysis.surface != "thick" or self.analysis.method != "linear"
         ):
-            raise ValueError("cpu-batched requires a thick TriLinear sphere")
+            raise ValueError("cpu-batched requires thick TriLinear panels")
+        if self.geometry.kind == "sphere":
+            if self.analysis.surface == "thin":
+                raise ValueError("Thin surfaces are supported only for wings")
+            if self.analysis.wake_streamwise_panels is not None:
+                raise ValueError("Wake discretization is configurable only for wings")
         if (self.geometry.kind == "wing") != (self.mesh.policy == "structured"):
             raise ValueError("Wing requires the structured mesh policy")
         if (self.geometry.source == "fixture") != (self.mesh.policy == "fixture"):

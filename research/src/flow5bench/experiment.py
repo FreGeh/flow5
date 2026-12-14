@@ -13,6 +13,7 @@ from .config import (
     PotentialBackend,
     Source,
     SphereGeometry,
+    Surface,
     WingGeometry,
     default_sizing_mode,
     load_config,
@@ -46,6 +47,7 @@ class MeshPolicyOption(str, Enum):
     fixture = "fixture"
     gmsh = "gmsh"
     icosahedral = "icosahedral"
+    structured = "structured"
 
 
 DEFAULT_PROFILE_CONFIG = Path("bench.toml")
@@ -80,29 +82,46 @@ def resolve_case_spec(
     mesh_policy: MeshPolicyOption | None,
     method: PanelMethod,
     speed: float,
-    alpha: float,
+    alpha: float | None,
     threads: int,
     potential_backend: PotentialBackend = "reference",
+    surface: Surface = "thick",
+    span: float | None = None,
+    chord: float | None = None,
+    wake_streamwise_panels: int | None = None,
 ) -> CaseSpec:
+    default_alpha = 5.0 if benchmark is Benchmark.wing else 0.0
     analysis = AnalysisConfig(
         method="linear" if method is PanelMethod.linear else "uniform",
         speed=speed,
-        alpha=alpha,
+        alpha=default_alpha if alpha is None else alpha,
         threads=threads,
         potential_backend=potential_backend,
+        surface=surface,
+        wake_streamwise_panels=wake_streamwise_panels,
     )
     if benchmark is Benchmark.wing:
         if (
             source is SphereSource.fixture
-            or mesh_policy is not None
+            or mesh_policy not in {None, MeshPolicyOption.structured}
             or (radius != 1.0 or center != (0.0, 0.0, 0.0))
         ):
             raise ValueError(
-                "Wing uses a fixed generated geometry and structured mesh policy"
+                "Wing requires generated geometry and structured meshing; radius and center are sphere options"
             )
         return CaseSpec(
-            WingGeometry(), MeshPolicy("structured", count, "approximate"), analysis
+            WingGeometry(
+                span=6.0 if span is None else span,
+                chord=1.0 if chord is None else chord,
+            ),
+            MeshPolicy("structured", count, "approximate"),
+            analysis,
         )
+
+    if span is not None or chord is not None:
+        raise ValueError("Span and chord are wing options")
+    if mesh_policy is MeshPolicyOption.structured:
+        raise ValueError("Structured meshing is supported only for wings")
 
     policy_name: MeshPolicyKind | None = (
         mesh_policy.value if mesh_policy is not None else None  # type: ignore[assignment]
@@ -152,6 +171,10 @@ def resolve_sweep_specs(
     alphas: list[float] | None,
     threads: list[int] | None,
     potential_backend: PotentialBackend = "reference",
+    surface: Surface = "thick",
+    span: float | None = None,
+    chord: float | None = None,
+    wake_streamwise_panels: int | None = None,
 ) -> list[CaseSpec]:
     specs = [
         resolve_case_spec(
@@ -167,12 +190,16 @@ def resolve_sweep_specs(
             alpha=angle,
             threads=limit,
             potential_backend=potential_backend,
+            surface=surface,
+            span=span,
+            chord=chord,
+            wake_streamwise_panels=wake_streamwise_panels,
         )
         for count, model, velocity, angle, limit in product(
             counts,
             methods or [PanelMethod.linear],
             speeds or [20.0],
-            alphas or [0.0],
+            alphas or [None],
             threads or [1],
         )
     ]

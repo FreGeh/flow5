@@ -44,17 +44,22 @@ Each run writes a manifest, resolved inputs, the original calculation log and na
 
 The triangle text export labels its centroid as a control point. For linear Cp the reference averages analytical pressure over the three matched vertices. For uniform Cp the solver applies one panel velocity to all three slots and the comparison uses the panel centroid. The PyVista figure attaches error to the matching STL cells. A native run fails validation when exported mesh data cannot be associated uniquely. The original outputs and manifest remain available.
 
-## Rectangular wing
+## Primary 3D BEM benchmarks
+
+Both reference cases use thick surfaces, FP64, TriLinear Galerkin discretization, the Dirichlet formulation, and the native reference backend. The thick potential formulation and analytical sphere connect these cases to DLR’s Galerkin panel-method research. Flow5 retains its own basis, quadrature, mesh, and wake implementation. [DLR Galerkin panel-method report](https://elib.dlr.de/219765/1/Jahresbericht_STAB-2025.pdf#page=98)
 
 ```bash
-uv run bench run wing --panels 128 --method linear --alpha 5 --instrument timing
-uv run bench sweep wing --panels 128 --panels 288 --panels 512 \
-  --method linear --method uniform --alpha 0 --alpha -5 --alpha 5 --baseline
+uv run bench run sphere --panels 320 --instrument statistics
+uv run bench run wing --panels 288 --instrument statistics
+uv run bench sweep wing --panels 128 --panels 288 --panels 512 --alpha=-5 --alpha 0 --alpha 5
+uv run bench run wing --panels 288 --span 4 --chord 0.75 --wake-streamwise-panels 10
 ```
 
-The wing is a thin, unswept 6 m × 1 m rectangular planform with a symmetric NACA 0012 section, zero twist and zero dihedral. It uses inviscid analysis, the solver's panel wake, and projected-area force normalization. The structured mesh uses two triangles per cell and twice as many spanwise cells per half-wing as chordwise cells. The driver rounds the requested triangle count to the nearest supported chordwise resolution and reports the actual triangle count. The wing takes the same solver, thread, logging and profiling flags as the sphere.
+- **Sphere.** The default radius is 1 m and angle of attack is 0°. The pressure comparison uses the analytical potential-flow coefficient $C_p = 1 - \tfrac94\sin^2\theta$, with $\theta$ measured relative to the freestream axis. Choose a fixture, generated Gmsh mesh, or exact icosahedral refinement. The sphere has no lifting wake.
+- **Wing.** The default is an unswept, untwisted rectangular NACA 0012 wing with span 6 m, chord 1 m, aspect ratio 6, and incidence 5°. Flow5 creates top and bottom panels and tip caps from its native structured mesh. Panel targets are approximate. Force coefficients use projected planform area. The panel wake uses the upstream flat-wake settings by default. `--wake-streamwise-panels` sets the number of quadrilateral strips per streamwise wake column before triangulation.
+- **Alternatives.** Use `--method uniform` for constant-strength TriUniform or `--surface thin` for the wing mid-surface. The thin wing uses the normal-velocity path on its mid-panels. `--potential-backend cpu-batched` is available on either thick TriLinear geometry and replaces body doublet-potential assembly. Wake assembly uses flow5’s reference implementation with either backend.
 
-Both cases retain the same raw pressure and STL exports, `results/panels.csv` and timing/provenance fields. The sphere writes `results/sphere.csv` for the analytical pressure comparison. The wing writes `results/wing.json` with lift, induced drag and verified planform dimensions. Manifest schema 2 adds the new benchmark variant and native aerodynamic coefficients. Existing schema 1 sphere runs remain readable. [Wing verification results](docs/measurements.md#p1-shared-driver-and-wing)
+The sphere writes the analytical comparison to `results/sphere.csv`. The wing writes mesh dimensions, wetted area, lift and induced drag to `results/wing.json`. Its standard pressure export covers the upper and lower skin. The closed mesh and matrix include the tip caps, so the manifest records the pressure-row count separately from the solver triangle count. Historical thin-wing runs retain their recorded formulation and geometry. [Benchmark measurements](docs/measurements.md)
 
 ## Standalone kernel benchmarks
 
@@ -135,7 +140,7 @@ The manifest records the effective panel and polar settings, assembly worker cou
 
 ## Offline solver reports and Perfetto
 
-The [historical wing example](examples/wing-report/README.md) includes a rendered report, workflow preview, and recorded run data. Generate a report from that fixture or from a new run.
+The [historical thin-wing example](examples/wing-report/README.md) includes a rendered report, workflow preview, and recorded run data. Generate a report from that fixture or from a new run.
 
 Install Quarto and the optional reporting group. Doxygen provides archived source descriptions and equations when installed. The solver and the Perfetto exporter work independently of the reporting group.
 

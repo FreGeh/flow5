@@ -79,16 +79,16 @@ def test_larger_sphere_capture_samples_far_field_without_arrays(tmp_path: Path):
     assert not any(r["kind"] == "array" for r in records)
 
 
-def test_batched_backend_rejects_uniform_and_wing():
+def test_batched_backend_rejects_uniform_and_thin():
     from flow5bench.config import AnalysisConfig, CaseSpec, MeshPolicy, WingGeometry
 
-    with pytest.raises(ValueError, match="requires a thick TriLinear sphere"):
+    with pytest.raises(ValueError, match="requires thick TriLinear panels"):
         RunSpec(80, "uniform", potential_backend="cpu-batched").to_case_spec()
-    with pytest.raises(ValueError, match="requires a thick TriLinear sphere"):
+    with pytest.raises(ValueError, match="requires thick TriLinear panels"):
         CaseSpec(
             WingGeometry(),
             MeshPolicy("structured", 128, "approximate"),
-            AnalysisConfig("linear", potential_backend="cpu-batched"),
+            AnalysisConfig("linear", potential_backend="cpu-batched", surface="thin"),
         )
 
 

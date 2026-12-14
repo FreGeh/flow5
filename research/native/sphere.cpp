@@ -30,6 +30,9 @@ struct DriverOptions {
     std::string plane_name;
     std::string geometry = "sphere";
     double radius = 1.0;
+    double span = 6.0;
+    double chord = 1.0;
+    bool thin_surfaces = false;
     Vector3d center{0.0, 0.0, 0.0};
     std::string mesh_policy = "gmsh"; // "gmsh" or "icosahedral"
     int target_triangles = 80;
@@ -37,6 +40,8 @@ struct DriverOptions {
     std::string potential_backend = "reference";
     double speed = 20.0;
     double alpha = 0.0;
+    bool alpha_specified = false;
+    int wake_streamwise_panels = 0;
     int threads = 1;
     int blas_threads = 0;
     std::string output;
@@ -70,6 +75,7 @@ DriverOptions parse_args(int argc, char **argv)
         opts.method = argv[3];
         opts.speed = std::stod(argv[4]);
         opts.alpha = std::stod(argv[5]);
+        opts.alpha_specified = true;
         opts.threads = std::stoi(argv[6]);
         opts.output = argv[7];
     } else {
@@ -89,6 +95,12 @@ DriverOptions parse_args(int argc, char **argv)
                 opts.plane_name = require_value(i, arg);
             else if (arg == "--geometry")
                 opts.geometry = require_value(i, arg);
+            else if (arg == "--thin")
+                opts.thin_surfaces = true;
+            else if (arg == "--span")
+                opts.span = std::stod(require_value(i, arg));
+            else if (arg == "--chord")
+                opts.chord = std::stod(require_value(i, arg));
             else if (arg == "--radius")
                 opts.radius = std::stod(require_value(i, arg));
             else if (arg == "--center")
@@ -103,8 +115,15 @@ DriverOptions parse_args(int argc, char **argv)
                 opts.potential_backend = require_value(i, arg);
             else if (arg == "--speed")
                 opts.speed = std::stod(require_value(i, arg));
-            else if (arg == "--alpha")
+            else if (arg == "--alpha") {
                 opts.alpha = std::stod(require_value(i, arg));
+                opts.alpha_specified = true;
+            }
+            else if (arg == "--wake-streamwise-panels") {
+                opts.wake_streamwise_panels = std::stoi(require_value(i, arg));
+                if (opts.wake_streamwise_panels < 1)
+                    throw std::runtime_error("Wake panel count must be positive");
+            }
             else if (arg == "--threads")
                 opts.threads = std::stoi(require_value(i, arg));
             else if (arg == "--blas-threads") {
@@ -131,7 +150,15 @@ DriverOptions parse_args(int argc, char **argv)
         throw std::runtime_error("Expected positive finite speed and finite alpha");
     if (opts.threads < 1)
         throw std::runtime_error("Thread limit must be positive");
+    if (opts.wake_streamwise_panels && opts.geometry != "wing")
+        throw std::runtime_error("Wake discretization is configurable only for wings");
+    if (opts.thin_surfaces && opts.geometry != "wing")
+        throw std::runtime_error("Thin surfaces are supported only for wings");
     if (opts.geometry == "wing") {
+        if (!opts.alpha_specified) opts.alpha = 5.0;
+        if (!std::isfinite(opts.span) || !std::isfinite(opts.chord) ||
+            opts.span <= 0.0 || opts.chord <= 0.0)
+            throw std::runtime_error("Wing span and chord must be positive and finite");
         if (opts.source != "generated" || opts.mesh_policy != "structured" || opts.target_triangles < 32)
             throw std::runtime_error("Wing requires generated structured meshing and at least 32 target triangles");
     } else if (opts.source == "fixture") {
@@ -198,7 +225,7 @@ int main(int argc, char **argv)
                 throw std::runtime_error("Sphere plane missing from project");
         } else if (opts.geometry == "wing") {
             FL5_TIMED("generate_geometry",
-                plane = flow5_research::build_rectangular_wing(opts.target_triangles));
+                plane = flow5_research::build_rectangular_wing(opts.target_triangles, opts.span, opts.chord, opts.thin_surfaces));
         } else {
             FL5_TIMED("generate_geometry",
                 plane = flow5_research::build_generated_sphere_plane(
@@ -208,7 +235,7 @@ int main(int argc, char **argv)
         const auto method = opts.method == "linear" ? xfl::TRILINEAR : xfl::TRIUNIFORM;
         const auto output = std::filesystem::path(opts.output);
         const auto result = flow5_research::run_simulation(
-            *plane, opts.geometry == "wing", {method, opts.speed, opts.alpha, opts.potential_backend == "cpu-batched"},
+            *plane, opts.thin_surfaces, {method, opts.speed, opts.alpha, opts.potential_backend == "cpu-batched", opts.wake_streamwise_panels},
             {opts.threads, opts.blas_threads, opts.quiet}, output);
         std::ofstream summary(output / "driver_summary.json");
         summary << QJsonDocument(result).toJson().toStdString();

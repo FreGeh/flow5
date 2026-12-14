@@ -80,6 +80,8 @@ Completed work:
 - [x] Kept the existing qmake library build and native link script. Both configurations build all native targets and include new sources in the P0 seal.
 - [x] Verified the sphere outputs against P0 and tested the wing's lift symmetry, induced drag at ±5° and three mesh levels. [P1 measurements](research/docs/measurements.md#p1-shared-driver-and-wing)
 
+The primary cases now use thick FP64 TriLinear Dirichlet surfaces. The unit sphere supplies the analytical pressure check, and the rectangular NACA 0012 wing supplies the lifting wake case. Shared kernel work starts with body doublet-potential assembly for both geometries and wake potential interactions on the wing. TriUniform and the historical thin-wing calculation remain available. [Benchmark definitions](research/README.md#primary-3d-bem-benchmarks)
+
 ## P2. Build standalone numerical kernel benchmarks and validation
 
 **Goal:** identify what is expensive inside the solver and test numerical alternatives without repeatedly running a full aerodynamic simulation.

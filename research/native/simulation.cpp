@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "simulation.h"
 #include "researchprofile.h"
 #include "mesh_identity.h"
@@ -20,6 +21,7 @@ namespace {
 QJsonObject simulation_summary(
     double solver_seconds,
     int actual_triangles,
+    int pressure_panels,
     int matrix_size,
     double matrix_memory_mib,
     const std::string &mesh_hash,
@@ -41,6 +43,9 @@ QJsonObject simulation_summary(
         {"thin_surfaces", polar.bThinSurfaces()},
         {"viscous", polar.isViscous()},
         {"vorton_wake", polar.bVortonWake()},
+        {"wake_streamwise_panels", polar.NXWakePanel4()},
+        {"wake_length_factor", polar.totalWakeLengthFactor()},
+        {"wake_panel_growth", polar.wakePanelFactor()},
         {"assembly_threads", analysis.assemblyThreadCount()},
         {"lu_thread_limit", lu_limit > 0 ? QJsonValue(lu_limit) : QJsonValue(QJsonValue::Null)},
     };
@@ -52,6 +57,7 @@ QJsonObject simulation_summary(
         {"pressure_export_seconds", pressure_export_seconds},
         {"mesh_export_seconds", mesh_export_seconds},
         {"actual_triangles", actual_triangles},
+        {"pressure_panels", pressure_panels},
         {"matrix_size", matrix_size},
         {"influence_matrix_memory_mib", matrix_memory_mib},
         {"mesh_hash", QString::fromStdString(mesh_hash)},
@@ -75,10 +81,16 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
 {
     if (analysis_options.batched_doublet &&
         (thin_surfaces || analysis_options.method != xfl::TRILINEAR))
-        throw std::runtime_error("cpu-batched requires a thick TriLinear sphere");
+        throw std::runtime_error("cpu-batched requires thick TriLinear panels");
     FL5_TIMED("prepare_plane", plane.makePlane(!thin_surfaces, false, true));
     const std::string mesh_hash = flow5_research::compute_trimesh_hash(plane.triMesh());
     const int actual_triangles = plane.triMesh().nPanels();
+    // The upstream pressure export traverses wing strips and omits tip caps.
+    const auto &panels = plane.triMesh().panels();
+    const int pressure_panels = actual_triangles - static_cast<int>(
+        std::count_if(panels.begin(), panels.end(), [](const Panel3 &panel) {
+            return panel.isSidePanel();
+        }));
     FL5_OBSERVE(
         if (researchprofile::kernelPairs()) {
             const int limit = researchprofile::kernelReference() ? 80 : 5120;
@@ -97,7 +109,8 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         polar->setType(xfl::T1POLAR);
         polar->setAnalysisMethod(analysis_options.method);
         polar->setThinSurfaces(thin_surfaces);
-        if (thin_surfaces) {
+        polar->setBoundaryCondition(xfl::DIRICHLET);
+        if (plane.nWings() > 0) {
             polar->setReferenceDim(xfl::PROJECTED);
             polar->setReferenceArea(plane.projectedArea());
             polar->setReferenceSpanLength(plane.projectedSpan());
@@ -105,6 +118,8 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
         }
         polar->setViscous(false);
         polar->setVortonWake(false);
+        if (analysis_options.wake_streamwise_panels)
+            polar->setNXWakePanel4(analysis_options.wake_streamwise_panels);
         polar->setVelocity(analysis_options.speed);
         polar->setBetaSpec(0);
         Objects3d::insertPlanePolar(polar);
@@ -168,6 +183,7 @@ QJsonObject run_simulation(PlaneXfl &plane, bool thin_surfaces,
     return simulation_summary(
         solver_seconds,
         actual_triangles,
+        pressure_panels,
         matrix_size,
         matrix_memory_mib,
         mesh_hash,

@@ -13,6 +13,7 @@ struct AnalysisOptions {
     double speed;
     double alpha;
     bool batched_doublet = false;
+    int wake_streamwise_panels = 0;
 };
 
 struct ExecutionOptions {
