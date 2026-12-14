@@ -140,6 +140,8 @@ See the [source-linked workflow](docs/workflow.md) and [verification measurement
 
 ## Read results in the terminal
 
+Use `uv run bench inspect --interactive` for the latest profiled run, or pass a run ID or directory to open a specific profile. In **Phases**, expand a bar to see its contributing scopes. Switch to **Full tree** for the recorded hierarchy, including driver work outside the solver. Bar colors follow the nesting level, and each subtiming shows its share of its parent’s elapsed time. Use the arrow keys to select a row, Enter or a click to expand it, Tab to switch views, and `q` to quit. The guided menu also offers **Explore timings** after a profiled run.
+
 ```bash
 uv run bench run sphere --panels 320 --method linear --instrument timing
 uv run bench runs --limit 5
@@ -148,7 +150,7 @@ uv run bench inspect RUN_ID --details
 uv run bench sweep sphere --panels 80 --panels 320 --method linear --instrument timing
 ```
 
-A single run prints a compact report to stderr and its run directory to stdout, so shell scripts can capture the directory. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. With `--solver-log`, baseline runs also display timings from the native flow5 log.
+A single run prints its report to stderr and its run directory to stdout, so shell scripts can capture the directory. With the standard `bench.toml`, `bench run` records timings by default. The report indents each recorded scope beneath its parent, including individual worker blocks. Use `--instrument timing` to enable the same output in a sweep or with a custom profiling config. Use `--instrument off` to run without collecting a profile. `bench runs` lists recent baseline and profile runs. `bench inspect` shows the latest run or the supplied ID. Use `--details` for the scope tree, routine records, and array summaries. With `--solver-log`, baseline runs also display timings from the native flow5 log.
 
 Process wall time (`wall_seconds`) covers the native subprocess, including startup, project load or geometry generation, plane preparation, solver execution and export. The native driver uses `std::chrono::steady_clock` for `solver_seconds` around `PlaneTask::run` and measures `pressure_export_seconds` and `mesh_export_seconds` separately. Per-run timings include any enabled logging and instrumentation. Artifact analysis and binary verification run outside the process timer. [Measurement protocol](docs/measurements.md)
 

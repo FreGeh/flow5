@@ -96,6 +96,11 @@ def _execute(
     )
     show_run(directory)
     typer.echo(f"Run directory  {directory}")
+    if mode != "off" and (directory / "raw/profile.jsonl").is_file():
+        from .timing_explorer import explore_timings, terminal_available
+
+        if terminal_available() and typer.confirm("Explore timings?", default=False):
+            explore_timings(directory)
 
 
 def _guided_run(config: Config, *, baseline: bool = False):
@@ -235,6 +240,10 @@ def _results(config_path: Path, baseline_path: Path):
             ("Export graph", "Export TriLinear dataflow as Model Explorer JSON"),
             ("Replay system", "Verify a kernel_reference capture with NumPy"),
             ("Time kernels", "Benchmark a saved kernel capture on the baseline build"),
+            (
+                "Explore timings",
+                "Expand phases and scopes from the latest profiled run",
+            ),
             ("Back", ""),
         ],
     )
@@ -276,6 +285,8 @@ def _results(config_path: Path, baseline_path: Path):
             cli.replay_system(config=config)
         case 9:
             cli.kernel(config=baseline_path, run_config=config)
+        case 10:
+            cli.inspect(config=config, interactive=True)
 
 
 def open_menu(config_path: Path, *, baseline: bool = False) -> None:

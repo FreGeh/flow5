@@ -198,3 +198,23 @@ def test_trace_default_uses_latest_run_with_profile(saved_runs, monkeypatch):
     result = CliRunner().invoke(cli.app, ["trace"])
     assert result.exit_code == 0, result.output
     assert result.stdout.strip() == str(profiled / "trace.perfetto.json")
+
+
+def test_profile_timing_indents_each_scope_under_its_parent():
+    from flow5bench.terminal import _profile_timing
+
+    scopes = [
+        {"id": 1, "parent": 0, "name": "plane_task", "elapsed_ns": 10_000_000},
+        {"id": 2, "parent": 1, "name": "influence_matrix", "elapsed_ns": 8_000_000},
+        {"id": 3, "parent": 2, "name": "matrix_block", "elapsed_ns": 6_000_000},
+        {"id": 4, "parent": 2, "name": "matrix_block", "elapsed_ns": 5_000_000},
+        {"id": 5, "parent": 1, "name": "previously_unlisted", "elapsed_ns": 100_000},
+    ]
+    rows = [{"kind": "scope", **scope} for scope in reversed(scopes)]
+    assert _profile_timing(rows)[2:7] == [
+        "  Solver task  10.000 ms",
+        "    Influence matrix assembly  8.000 ms",
+        "      Matrix worker block  6.000 ms",
+        "      Matrix worker block  5.000 ms",
+        "    Previously unlisted  0.100 ms",
+    ]

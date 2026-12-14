@@ -20,7 +20,7 @@ DRIVER_STAGES = {
 
 PROFILE_STAGES = {
     "initialize_task": "Task initialization",
-    "connect_tri_mesh": "  Mesh connectivity",
+    "connect_tri_mesh": "Mesh connectivity",
     "make_wake_panels": "Wake setup",
     "unit_rhs": "Unit right-hand sides",
     "influence_matrix": "Influence matrix assembly",
@@ -93,45 +93,42 @@ def format_runs(paths: list[Path]) -> str:
     return "\n".join(lines)
 
 
+TIMING_LABELS = (
+    DRIVER_STAGES
+    | PROFILE_STAGES
+    | {
+        "sphere_driver": "Sphere driver",
+        "wing_driver": "Wing driver",
+        "plane_task": "Solver task",
+        "rhs_block": "RHS worker block",
+        "matrix_block": "Matrix worker block",
+        "wake_block": "Wake worker block",
+    }
+)
+
+
+def timing_label(name: str) -> str:
+    return TIMING_LABELS.get(name, name.replace("_", " ").capitalize())
+
+
 def _profile_timing(rows: list[dict]) -> list[str]:
-    scopes = sorted(
-        (row for row in rows if row["kind"] == "scope"), key=lambda row: row["id"]
-    )
-    stages: defaultdict[str, list[int]] = defaultdict(list)
-    for row in scopes:
-        stages[row["name"]].append(row["elapsed_ns"])
-    task_seconds = sum(stages["plane_task"]) / 1e9 if "plane_task" in stages else None
-    lines = ["", "Structured elapsed times"]
+    children: defaultdict[int, list[dict]] = defaultdict(list)
+    scopes = (row for row in rows if row["kind"] == "scope")
+    for row in sorted(scopes, key=lambda row: row["id"]):
+        children[row["parent"]].append(row)
 
-    def show_stages(labels: dict[str, str]) -> None:
-        for name, times in stages.items():
-            if name in labels:
-                repeat = f" ({len(times)} calls)" if len(times) > 1 else ""
-                lines.append(
-                    f"  {labels[name]:29} {duration(sum(times) / 1e9):>14}{repeat}"
-                )
+    lines = ["", "Recorded timings · elapsed wall time"]
 
-    if driver := stages.get("sphere_driver") or stages.get("wing_driver"):
-        lines.append(f"Native driver wall time  {duration(sum(driver) / 1e9)}")
-        show_stages(DRIVER_STAGES)
-        lines.append("")
-    lines.append(f"Solver task wall time    {duration(task_seconds)}")
-    show_stages(PROFILE_STAGES)
-    for key, label in (
-        ("rhs_block", "RHS"),
-        ("matrix_block", "Matrix"),
-        ("wake_block", "Wake"),
-    ):
-        if workers := stages.get(key):
-            lines.append(
-                f"  {label + ' worker blocks':29} {len(workers)}"
-                f" · slowest {duration(max(workers) / 1e9)}"
-            )
+    def show_children(parent: int, depth: int) -> None:
+        for scope in children.get(parent, ()):
+            label = timing_label(scope["name"])
+            elapsed = duration(scope["elapsed_ns"] / 1e9)
+            lines.append(f"{'  ' * depth}{label}  {elapsed}")
+            show_children(scope["id"], depth + 1)
+
+    show_children(0, 1)
     lines.extend(
-        [
-            "",
-            "Stage timings are inclusive. Worker elapsed time is already inside its parent stage.",
-        ]
+        ["", "Each duration includes its subtimings. Parallel scopes can overlap."]
     )
     return lines
 

@@ -164,8 +164,11 @@ def run(
         ),
     ] = False,
     instrument: Annotated[
-        Mode, typer.Option(help="Profiling level for the solver.")
-    ] = "off",
+        Mode | None,
+        typer.Option(
+            help="Profiling level. Defaults to timing with bench.toml and off with other builds."
+        ),
+    ] = None,
     capture: Annotated[
         Capture | None,
         typer.Option(help="Intermediate data to save with --instrument trace."),
@@ -234,7 +237,14 @@ def run(
                 "Pass either --panels or --target-triangles, not conflicting values"
             )
         count = target_triangles if target_triangles is not None else panels
-        settings = load_config(resolve_config_path(config, baseline=baseline))
+        config_path = resolve_config_path(config, baseline=baseline)
+        if instrument is None:
+            instrument = (
+                "timing"
+                if config_path.resolve() == DEFAULT_PROFILE_CONFIG.resolve()
+                else "off"
+            )
+        settings = load_config(config_path)
         numerics = _numerics(settings, locals())
         if count is None and benchmark is Benchmark.wing:
             count = _wing_mesh_count(numerics, surface)
@@ -361,7 +371,7 @@ def sweep(
     Repeat --panels, --method, --alpha, --speed, or --threads to vary that
     setting. Use --repeat to collect multiple samples of every combination.
     """
-    from .cli_display import show_cases
+    from .cli_display import show_cases, show_run
     from .runner import run_case
 
     try:
@@ -422,6 +432,8 @@ def sweep(
                     quiet_solver=not solver_log,
                     blas_threads=blas_threads,
                 )
+                if instrument != "off":
+                    show_run(directory)
                 completed.append(directory)
                 typer.echo(directory)
             except (OSError, ValueError, RuntimeError) as error:
@@ -450,7 +462,7 @@ def rerun(
     With --config, load the solver and saved runs from that TOML. Otherwise
     each run is repeated with its recorded build mode's standard config.
     """
-    from .cli_display import show_cases
+    from .cli_display import show_cases, show_run
     from .experiment import restore_case
     from .runner import run_case
     from .terminal import read_json
@@ -496,6 +508,8 @@ def rerun(
                     profile_depth=profile["max_depth"] if mode != "off" else None,
                     profile_stages=tuple(profile["stages"]),
                 )
+                if mode != "off":
+                    show_run(path)
                 completed.append(path)
                 typer.echo(path)
         show_cases(completed, title="Repeated cases")
@@ -552,12 +566,31 @@ def inspect(
             help="Show profile scope durations, counters and array summaries."
         ),
     ] = False,
+    interactive: Annotated[
+        bool,
+        typer.Option(
+            "--interactive", "-i", help="Explore expandable timings in the terminal."
+        ),
+    ] = False,
 ):
     """Show timings and accuracy for a stored run, defaulting to the latest."""
     from .terminal import render_summary
 
     try:
         selected = resolve_config_path(config, baseline=True) if baseline else config
+        if interactive:
+            from .timing_explorer import explore_timings
+
+            if details:
+                raise ValueError("Choose --interactive or --details.")
+            directory = _artifact_run(
+                run_id,
+                selected,
+                accepts=_has_profile,
+                kind="profiled run",
+            )
+            explore_timings(directory)
+            return
         directory = _artifact_run(run_id, selected, include_failed=True)
         typer.echo(render_summary(directory))
         if not details:

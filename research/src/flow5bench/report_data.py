@@ -87,6 +87,18 @@ class Run:
     def backend(self):
         return self.manifest.get("potential_backend", "reference")
 
+    def solver_phase_scopes(self) -> dict[str, list[dict]]:
+        """Return the scopes contributing to each phase in the terminal chart."""
+        return {
+            phase: [
+                row
+                for path, group in self.paths.items()
+                if "plane_task" in path[:-1] and path[-1] in stages
+                for row in group
+            ]
+            for phase, stages in PHASES.items()
+        }
+
     def phases(self) -> dict[str, int | None]:
         result = {}
         for title, stages in PHASES.items():

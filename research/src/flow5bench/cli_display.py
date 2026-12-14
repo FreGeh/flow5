@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from shlex import quote
 from statistics import median, quantiles
 from time import perf_counter
 
@@ -13,7 +14,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.tree import Tree
 
-from .report_data import PHASES, Run, comparison_controls, interval_union
+from .report_data import Run, comparison_controls, interval_union
 from .terminal import DRIVER_STAGES, PROFILE_STAGES, duration, read_json, render_summary
 
 
@@ -106,7 +107,7 @@ def show_run(directory: Path):
         console.print(Text(render_summary(directory)), soft_wrap=True)
         return
     run = Run.load(directory)
-    console.print(Text(render_summary(directory, include_timings=not run.scopes)))
+    console.print(Text(render_summary(directory)))
     process, solver = (
         run.manifest.get("wall_seconds"),
         run.manifest.get("solver_seconds"),
@@ -119,13 +120,7 @@ def show_run(directory: Path):
         console.print(table)
     if solver:
         rows = []
-        for phase, stages in PHASES.items():
-            scopes = [
-                row
-                for path, group in run.paths.items()
-                if "plane_task" in path[:-1] and path[-1] in stages
-                for row in group
-            ]
+        for phase, scopes in run.solver_phase_scopes().items():
             if scopes:
                 rows.append((phase, interval_union(scopes) / 1e9))
         if rows:
@@ -134,6 +129,16 @@ def show_run(directory: Path):
                 _add_timing(table, phase, seconds, solver)
             console.line()
             console.print(table)
+    if run.scopes:
+        console.line()
+        console.print(
+            Text.assemble(
+                ("Explore timings  ", "bold"),
+                "bench inspect ",
+                quote(str(directory)),
+                " --interactive",
+            ),
+        )
     console.line()
 
 

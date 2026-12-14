@@ -2,7 +2,15 @@
 name = "flow5bench"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["typer", "rich", "numpy", "pandas", "matplotlib", "pyvista"]
+dependencies = [
+    "typer",
+    "rich",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "pyvista",
+    "prompt-toolkit>=3,<4",
+]
 
 [project.scripts]
 bench = "flow5bench.cli:app"
