@@ -1,3 +1,4 @@
+#include <exception>
 /****************************************************************************
 
     flow5 application
@@ -1280,7 +1281,18 @@ void P3Analysis::makeInfluenceMatrix()
 
     if(bMultiThread)
     {
-        std::vector<std::thread> threads;
+        std::vector<std::exception_ptr> errors(m_nBlocks);
+        auto work = [this, &errors](int iBlock) {
+            try
+            {
+                makeMatrixBlock(iBlock);
+            }
+            catch (...)
+            {
+                errors[iBlock] = std::current_exception();
+            }
+        };
+        std::vector<std::jthread> threads;
 
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
@@ -1289,19 +1301,22 @@ void P3Analysis::makeInfluenceMatrix()
             {
                 const auto parent = researchprofile::current();
                 const auto depth = researchprofile::currentDepth() + 1;
-                threads.emplace_back([this, iBlock, parent, depth] {
+                threads.emplace_back([&work, iBlock, parent, depth] {
                     researchprofile::Scope worker("matrix_block", parent, depth);
-                    makeMatrixBlock(iBlock);
+                    work(iBlock);
                 });
                 continue;
             }
 #endif
-            threads.push_back(std::thread(&P3Analysis::makeMatrixBlock, this, iBlock));
+            threads.emplace_back(work, iBlock);
         }
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
             threads[iBlock].join();
         }
+        for (const auto &error : errors)
+            if (error)
+                std::rethrow_exception(error);
 //        std::cout << "P3Analysis::makeInfluenceMatrix joined all " << m_nBlocks << " threads" <<std::endl;
 
     }

@@ -48,7 +48,15 @@ def verify_build(
         path = Path(fields[2]).resolve()
         if name not in metadata["libraries"]:
             if name.lower().startswith(
-                ("libopenblas", "libblas", "liblapack", "libmkl", "libgmsh", "libtk")
+                (
+                    "libopenblas",
+                    "libblas",
+                    "liblapack",
+                    "libmkl",
+                    "libgmsh",
+                    "libtk",
+                    "libqant_native_computing_",
+                )
             ):
                 dependencies[name] = {"path": str(path), "sha256": sha256(path)}
             continue

@@ -96,6 +96,16 @@ FL5LIB_EXPORT const Set &cpu();
 FL5LIB_EXPORT const Doublet &cpuBatchedDoublet();
 FL5LIB_EXPORT void contractCpu(const QuadratureBatch &batch);
 
+struct QantSdkInfo
+{
+    std::string version;
+    std::string backend;
+    std::string driver;
+    std::string deviceSerial;
+    int deviceId;
+};
+FL5LIB_EXPORT const QantSdkInfo &qantSdkInfo();
+
 // Q.ANT-specific factories live in qant.cpp. A callable may capture a persistent
 // RAII context. It must support simultaneous calls from assembly workers.
 Doublet qantDoublet(std::string_view name);

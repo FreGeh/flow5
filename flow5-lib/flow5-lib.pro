@@ -254,3 +254,19 @@ contains(CONFIG, research_profile) {
     DEFINES += FLOW5_RESEARCH_PROFILE
     SOURCES += research/researchprofile.cpp
 }
+
+# Optional native Q.ANT SDK source build (see research/README.md).
+QANT_SDK_ROOT = $$(FLOW5_QANT_SDK_ROOT)
+!isEmpty(QANT_SDK_ROOT) {
+    QANT_BACKEND = $$(FLOW5_QANT_BACKEND)
+    !equals(QANT_BACKEND, cpu-backend):!equals(QANT_BACKEND, photonic): error(Set FLOW5_QANT_BACKEND to cpu-backend or photonic)
+    QANT_VERSION = $$(FLOW5_QANT_SDK_VERSION)
+    !contains(QANT_VERSION, ^2\\.5\\.[0-9]+$): error(Set FLOW5_QANT_SDK_VERSION to the installed SDK 2.5 release)
+    !exists($$QANT_SDK_ROOT/src/c_bridge/qant_native_computing_toolkit.h): error(Q.ANT native headers are missing)
+    !exists($$QANT_SDK_ROOT/external/dlpack/include/dlpack/dlpack.h): error(Q.ANT DLPack submodule is missing)
+    !exists($$QANT_SDK_ROOT/target/release/libqant_native_computing_toolkit.so): error(Q.ANT native shared library is missing)
+    DEFINES += FLOW5_QANT_SDK FLOW5_QANT_BACKEND=\\\"$$QANT_BACKEND\\\" FLOW5_QANT_VERSION=\\\"$$QANT_VERSION\\\"
+    INCLUDEPATH += "$$QANT_SDK_ROOT/src/c_bridge" "$$QANT_SDK_ROOT/external/dlpack/include"
+    LIBS += -L"$$QANT_SDK_ROOT/target/release" -lqant_native_computing_toolkit
+    QMAKE_RPATHDIR += "$$QANT_SDK_ROOT/target/release"
+}

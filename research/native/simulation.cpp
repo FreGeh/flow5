@@ -53,7 +53,7 @@ QJsonObject simulation_summary(
         {"assembly_threads", analysis.assemblyThreadCount()},
         {"lu_thread_limit", lu_limit > 0 ? QJsonValue(lu_limit) : QJsonValue(QJsonValue::Null)},
     };
-    return {
+    QJsonObject summary{
         {"schema_version", 1},
         {"potential_backend", QString::fromStdString(kernels.doublet == "cpu" ? "reference" : kernels.doublet)},
         {"kernels", QJsonObject{
@@ -74,6 +74,18 @@ QJsonObject simulation_summary(
         {"quiet_solver", quiet_solver},
         {"numerical_settings", numerical},
     };
+    if (kernels.quadrature == "qant-sdk")
+    {
+        const auto &sdk = flow5::kernels::qantSdkInfo();
+        summary["qant_sdk"] = QJsonObject{
+            {"version", QString::fromStdString(sdk.version)},
+            {"backend", QString::fromStdString(sdk.backend)},
+            {"device_id", sdk.deviceId},
+            {"device_serial", QString::fromStdString(sdk.deviceSerial)},
+            {"driver", QString::fromStdString(sdk.driver)},
+        };
+    }
+    return summary;
 }
 
 } // namespace

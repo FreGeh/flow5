@@ -463,6 +463,7 @@ def run_case(
                     "LC_ALL",
                     "QT_QPA_PLATFORM",
                     "LD_LIBRARY_PATH",
+                    "FLOW5_QANT_DEVICE",
                     "OMP_NUM_THREADS",
                     "OMP_PROC_BIND",
                     "OMP_PLACES",
@@ -536,6 +537,7 @@ def run_case(
         )
         for field in (
             "solver_seconds",
+            "qant_sdk",
             "pressure_export_seconds",
             "mesh_export_seconds",
             "numerical_settings",
@@ -546,6 +548,10 @@ def run_case(
         if driver_mode:
             if driver_summary.get("kernels") != kernels:
                 raise ValueError("Driver used different kernel implementations")
+            if kernels["quadrature"] == "qant-sdk" and not isinstance(
+                driver_summary.get("qant_sdk"), dict
+            ):
+                raise ValueError("Driver summary lacks Q.ANT SDK device metadata")
             if (
                 driver_summary.get("potential_backend")
                 != case.analysis.potential_backend

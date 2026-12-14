@@ -135,6 +135,33 @@ To try the same tensor layout with the actual Q.ANT SDK, use an interpreter with
 python benchmarks/qant_quadrature.py --device-id 0
 ```
 
+### Native Q.ANT SDK
+
+On Linux, build the official Q.ANT Native Computing Toolkit 2.5.1 from source. Install Rust via rustup and libclang for the SDK's bindgen build. The checkout's `rust-toolchain.toml` selects the Rust version. The recursive clone supplies the SDK's pinned DLPack headers. [SDK source and installation instructions](https://github.com/Q-ANT-GmbH/qant_native_computing_toolkit) · [SDK releases](https://github.com/Q-ANT-GmbH/qant_native_computing_toolkit/releases)
+
+```bash
+git clone --branch v2.5.1 --recurse-submodules \
+    https://github.com/Q-ANT-GmbH/qant_native_computing_toolkit "$PWD/../qant-sdk"
+export FLOW5_QANT_SDK_ROOT="$(realpath "$PWD/../qant-sdk")"
+export FLOW5_QANT_SDK_VERSION=2.5.1
+export FLOW5_QANT_BACKEND=cpu-backend
+(cd "$FLOW5_QANT_SDK_ROOT" && cargo build --release --no-default-features --features cpu-backend)
+```
+
+From flow5's `research` directory, with those variables exported:
+
+```bash
+bash native/build-solver.sh profile
+uv run bench run sphere --panels 80 --kernel quadrature=qant-sdk --instrument timing
+```
+
+Build flow5 with `FLOW5_QANT_SDK_ROOT` unset for a build without the SDK. For physical execution, install the Q.ANT native driver, build the toolkit with `cargo build --release --no-default-features` in a separate SDK checkout, and point `FLOW5_QANT_SDK_ROOT` at that checkout with `FLOW5_QANT_BACKEND=photonic` when rebuilding flow5. The build records the supplied toolkit release version. Set `FLOW5_QANT_DEVICE` to a nonnegative SDK device ID to override device 0. flow5 checks device availability, multiplication capability and backend at runtime. Successful runs record the backend, SDK release, device ID, serial and driver information under `qant_sdk` in the manifest. The `cpu-backend` value denotes simulated execution.
+
+`qant-sdk` packs each receiver row as features `[emitter × emitter basis, point]` and filters `[receiver basis, point]`. The SDK returns `features @ filters.T` in BF16. flow5 scatters the result into its existing receiver-major blocks. The timing scopes are `qant_input_preparation`, `qant_sdk_execution` and `qant_output_conversion`. The synchronous `linear_fprop` call includes any device transfers. The native API exposes separate upload and download calls for its preloaded-buffer path. [C API documentation](https://q-ant-gmbh.github.io/qant_native_computing_toolkit/c/) · [C++ examples](https://github.com/Q-ANT-GmbH/qant_native_computing_toolkit_examples)
+
+For another Q.ANT kernel, add the operation in `flow5-lib/kernels/qant.cpp` and register it in the appropriate existing kernel factory. Reuse the device context and check its required capability. Pack a whole batch into page-aligned worker scratch, pass a borrowed DLPack view, and wrap the SDK-owned output in its DLPack deleter before inspecting it. Validate the output layout before scattering, add preparation, execution and conversion scopes, and profile explicit transfers for operations that use preloaded device buffers. Compare against the corresponding CPU kernel and check a multithreaded solver run before using the backend in experiments.
+
+
 ## Checks
 
 ```bash

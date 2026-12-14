@@ -1,3 +1,4 @@
+#include <exception>
 /****************************************************************************
 
     flow5 application
@@ -506,30 +507,43 @@ void PanelAnalysis::makeUnitRHSVectors()
 
     if(bMultiThread)
     {
-        std::vector<std::thread> threads;
+        std::vector<std::exception_ptr> errors(m_nBlocks);
+        auto work = [this, &errors](int iBlock) {
+            try
+            {
+                makeUnitRHSBlock(iBlock);
+            }
+            catch (...)
+            {
+                errors[iBlock] = std::current_exception();
+            }
+        };
+        std::vector<std::jthread> threads;
 
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
-//            futureSync.addFuture(QtConcurrent::run(&PanelAnalysis::makeUnitRHSBlock, this, iBlock));
 #ifdef FLOW5_RESEARCH_PROFILE
             if (researchprofile::enabled())
             {
                 const auto parent = researchprofile::current();
                 const auto depth = researchprofile::currentDepth() + 1;
-                threads.emplace_back([this, iBlock, parent, depth] {
+                threads.emplace_back([&work, iBlock, parent, depth] {
                     researchprofile::Scope worker("rhs_block", parent, depth);
-                    makeUnitRHSBlock(iBlock);
+                    work(iBlock);
                 });
                 continue;
             }
 #endif
-            threads.push_back(std::thread(&PanelAnalysis::makeUnitRHSBlock, this, iBlock));
+            threads.emplace_back(work, iBlock);
         }
 
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
             threads[iBlock].join();
         }
+        for (const auto &error : errors)
+            if (error)
+                std::rethrow_exception(error);
 //        std::cout << "PanelAnalysis::makeUnitRHSVectors joined all " << m_nBlocks << " threads" <<std::endl;
     }
     else
@@ -549,18 +563,31 @@ void PanelAnalysis::makeRHS(const std::vector<Vector3d> &VField, std::vector<dou
     bool bMultiThread = true;
     if(bMultiThread)
     {
-        std::vector<std::thread> threads;
+        std::vector<std::exception_ptr> errors(m_nBlocks);
+        auto work = [this, &errors, &RHS, &VField, normals](int iBlock) {
+            try
+            {
+                makeRHSBlock(iBlock, RHS.data(), VField, normals);
+            }
+            catch (...)
+            {
+                errors[iBlock] = std::current_exception();
+            }
+        };
+        std::vector<std::jthread> threads;
 
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
-//            futureSync.addFuture(QtConcurrent::run(&PanelAnalysis::makeRHSBlock, this, iBlock, RHS.data(), VField, normals));
-            threads.push_back(std::thread(&PanelAnalysis::makeRHSBlock, this, iBlock, RHS.data(), VField, normals));
+            threads.emplace_back(work, iBlock);
         }
 
         for(int iBlock=0; iBlock<m_nBlocks; iBlock++)
         {
             threads[iBlock].join();
         }
+        for (const auto &error : errors)
+            if (error)
+                std::rethrow_exception(error);
 //        std::cout << "PanelAnalysis::makeRHS joined all " << m_nBlocks << " threads" <<std::endl;
     }
     else
