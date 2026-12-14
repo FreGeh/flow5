@@ -48,6 +48,7 @@ def test_sphere_modes(tmp_path: Path):
     spec = RunSpec(80, "linear")
     clean = run_case(baseline, spec)
     assert not (clean / "raw/profile.jsonl").exists()
+    assert not (clean / "raw/live-stages.txt").exists()
     pressure = (clean / "results/sphere.csv").read_bytes()
     off = run_case(config, spec)
     assert not (off / "raw/profile.jsonl").exists()
@@ -55,7 +56,14 @@ def test_sphere_modes(tmp_path: Path):
 
     for mode in ("timing", "statistics", "trace"):
         capture = "matrix_before_lu" if mode == "trace" else None
-        run = run_case(config, spec, instrument=mode, capture=capture)
+        live_paths = []
+        run = run_case(
+            config,
+            spec,
+            instrument=mode,
+            capture=capture,
+            live_events=live_paths.append if mode == "timing" else None,
+        )
         assert (run / "results/sphere.csv").read_bytes() == pressure
         rows = read_profile(run / "raw/profile.jsonl", mode)
         calls = call_table(rows)
@@ -74,6 +82,14 @@ def test_sphere_modes(tmp_path: Path):
         counts = interaction_counts(rows)
         if mode == "timing":
             assert not counts
+            assert live_paths == [run / "raw/live-stages.txt"]
+            events = [line.split() for line in live_paths[0].read_text().splitlines()]
+            matrix = calls.query("name == 'influence_matrix'").iloc[0]
+            assert [int(ns) for id_, ns, _ in events if int(id_) == matrix["id"]] == [
+                -1,
+                matrix["elapsed_ns"],
+            ]
+            assert not any(name == "matrix_block" for _, _, name in events)
         else:
             assert counts["potential_pairs"] == 80**2
             assert counts["self_basis"] == 80 * 7

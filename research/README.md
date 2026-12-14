@@ -167,6 +167,20 @@ Open the returned HTML directly in Chromium or another WebGL-capable browser. Ke
 
 `bench graph --json-only` writes stock Model Explorer graph and node-data files. `bench report` also exports these for supported runs, with a link to the embedded viewer when the npm bundle is installed. Quarto keeps the rendered equations, scientific plots, and numeric validation together.
 
+### Terminal timing and comparisons
+
+```bash
+uv run bench run wing --panels 512 --threads 2 --instrument timing
+uv run bench run wing --panels 512 --threads 2 --instrument timing --no-live
+uv run bench sweep sphere --panels 80 --panels 320
+uv run bench compare REFERENCE_RUN CANDIDATE_RUN
+uv run bench compare REFERENCE_RUN CANDIDATE_RUN --json
+```
+
+Profiled runs animate on a terminal. The running-stage clock begins when the terminal reads a start event, so it is approximate. Completed times come from native scope durations. The pulse indicates activity and carries no completion estimate. The summary ranks recorded solver phases by elapsed interval union. Its process table separates solver wall time from time outside the solver in the native process. The latter includes startup, input preparation in the driver, and output processing.
+
+Live rendering writes a separate stage sidecar and is recorded in the instrumentation settings. Use `--no-live` to compare profiled runs without this additional activity. Baseline and uninstrumented runs disable live rendering. Live output also requires a terminal on stderr. Run and sweep commands keep run paths on stdout, and comparisons provide machine-readable output with `--json`.
+
 ### Choose what to record
 
 ```bash

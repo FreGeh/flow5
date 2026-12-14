@@ -132,7 +132,7 @@ def _profile_timing(rows: list[dict]) -> list[str]:
     return lines
 
 
-def render_summary(directory: Path) -> str:
+def render_summary(directory: Path, *, include_timings: bool = True) -> str:
     data = read_json(directory / "manifest.json")
     spec = data["spec"]
     mode = data.get("instrumentation", {}).get("mode", "off")
@@ -209,6 +209,9 @@ def render_summary(directory: Path) -> str:
         lines.append(f"Wing coefficients  CL {wing['cl']:.6g} · CDi {wing['cdi']:.6g}")
     elif reason := data.get("comparison_unavailable"):
         lines.append(f"Sphere Cp comparison unavailable · {reason}")
+
+    if not include_timings:
+        return "\n".join(lines)
 
     profile = directory / "raw/profile.jsonl"
     if profile.is_file():

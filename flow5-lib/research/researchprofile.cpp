@@ -21,6 +21,7 @@ namespace researchprofile {
 namespace {
 using Clock = std::chrono::steady_clock;
 const auto epoch = Clock::now();
+const char *liveOutput = std::getenv("FLOW5_PROFILE_LIVE");
 const char *output = std::getenv("FLOW5_PROFILE");
 const char *requested = std::getenv("FLOW5_PROFILE_MODE");
 const std::string mode = requested ? requested : "off";
@@ -96,6 +97,15 @@ void jsonString(std::ostream &out, std::string_view value)
         else out << static_cast<char>(c);
     }
     out << '"';
+}
+
+// The interactive sidecar is independent of the canonical profile schema.
+void liveStage(Id id, const char *name, long long elapsed)
+{
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    static std::ofstream out(liveOutput, std::ios::trunc);
+    out << id << ' ' << elapsed << ' ' << name << '\n' << std::flush;
 }
 
 std::string_view sourcePath(std::string_view path)
@@ -242,6 +252,8 @@ Scope::Scope(const char *name, Id parent, unsigned workerDepth, std::source_loca
         id_ = allocateId();
         scopeId = id_;
     }
+    if (liveOutput && id_ && !parent)
+        liveStage(id_, name_, -1);
     start_ = Clock::now();
 }
 
@@ -255,6 +267,8 @@ Scope::~Scope()
     scopeDepth = previousDepth_;
     if (previous_) previous_->nested_ += elapsed;
     if (!id_) return;
+    if (liveOutput && parent_ == previousId_ && (previous_ || !parent_))
+        liveStage(id_, name_, elapsed.count());
     std::lock_guard lock(outputMutex);
     auto &out = stream();
     out << "{\"kind\":\"scope\",\"id\":" << id_ << ",\"parent\":" << parent_

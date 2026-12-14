@@ -112,10 +112,14 @@ def run(
     ] = None,
     profile_depth: Annotated[int | None, typer.Option(min=0, max=100)] = None,
     profile_stage: Annotated[list[str] | None, typer.Option()] = None,
+    live: Annotated[
+        bool,
+        typer.Option("--live/--no-live", help="Animate profiled runs on a terminal."),
+    ] = True,
 ):
     """Run one operating point."""
+    from .cli_display import run_with_display, show_run
     from .runner import run_case
-    from .terminal import render_summary
 
     try:
         if (
@@ -144,9 +148,11 @@ def run(
             threads=threads,
             potential_backend=potential_backend,
         )
-        directory = run_case(
+        directory = run_with_display(
+            run_case,
             settings,
             spec,
+            animate=live and not baseline and instrument != "off",
             instrument=instrument,
             capture=capture,
             quiet_solver=not solver_log,
@@ -156,7 +162,7 @@ def run(
             profile_depth=profile_depth,
             profile_stages=tuple(profile_stage or ()),
         )
-        typer.echo(render_summary(directory), err=True)
+        show_run(directory)
         typer.echo(directory)
     except (OSError, ValueError, RuntimeError) as error:
         typer.echo(str(error), err=True)
@@ -196,6 +202,7 @@ def sweep(
     potential_backend: PotentialBackend = "reference",
 ):
     """Run a Cartesian product of benchmark cases sequentially."""
+    from .cli_display import show_cases
     from .runner import run_case
 
     try:
@@ -246,6 +253,8 @@ def sweep(
             except (OSError, ValueError, RuntimeError) as error:
                 typer.echo(str(error), err=True)
                 failed = True
+    if completed:
+        show_cases(completed, title="Sweep results")
     if failed:
         raise typer.Exit(1)
     return completed
@@ -452,6 +461,27 @@ def trace(run_id: str, output: Path | None = None, config: Path | None = None):
         run = _artifact_run(run_id, config)
         path = export_trace(run, output or run / "trace.perfetto.json")
         typer.echo(path)
+    except (OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+
+
+@app.command()
+def compare(
+    reference: str,
+    candidate: str,
+    config: Path | None = None,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+):
+    """Compare solver and process timings for two recorded runs."""
+    from .cli_display import compare_runs
+
+    try:
+        compare_runs(
+            _artifact_run(reference, config),
+            _artifact_run(candidate, config),
+            json_output=json_output,
+        )
     except (OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error

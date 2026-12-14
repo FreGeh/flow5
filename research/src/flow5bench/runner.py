@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -92,6 +93,7 @@ def run_case(
     profile_array_stats: bool | None = None,
     profile_depth: int | None = None,
     profile_stages: tuple[str, ...] = (),
+    live_events: Callable[[Path], None] | None = None,
 ) -> Path:
     case = _resolve_case(spec)
     if blas_threads is not None and blas_threads < 1:
@@ -171,6 +173,11 @@ def run_case(
             "capture": capture,
             "max_depth": profile_depth,
             "stages": list(profile_stages),
+            **(
+                {"live_events": True}
+                if live_events is not None and instrument != "off"
+                else {}
+            ),
             "counters": profile_counters
             if profile_counters is not None
             else instrument in {"statistics", "trace"},
@@ -301,6 +308,7 @@ def run_case(
         env["LC_ALL"] = "C"
         for key in (
             "FLOW5_PROFILE",
+            "FLOW5_PROFILE_LIVE",
             "FLOW5_PROFILE_MODE",
             "FLOW5_CAPTURE",
             "FLOW5_PROFILE_COUNTERS",
@@ -380,6 +388,10 @@ def run_case(
             sha256={str(path): sha256(path) for path in sources if path is not None},
         )
         write_json(manifest_path, manifest)
+        if live_events is not None and instrument != "off":
+            live_path = raw / "live-stages.txt"
+            env["FLOW5_PROFILE_LIVE"] = str(live_path)
+            live_events(live_path)
         start = perf_counter()
         try:
             with (
